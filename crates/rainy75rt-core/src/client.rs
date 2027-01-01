@@ -9,13 +9,14 @@ use crate::error::{Error, TransportError};
 use crate::keycodes::is_supported_keycode;
 use crate::model::{
     AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DetectedDevice, DeviceSnapshot,
-    DeviceSummary, DksKeyConfig, FirmwareVersion, KeyLayer, KeyRgb, KeymapConfig, LightingConfig,
-    LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState,
-    SocdQuickPair, SwitchType, TelemetryFrame,
+    DeviceSummary, DksKeyConfig, FirmwareEdition, FirmwareStatusInfo, FirmwareVersion, KeyLayer,
+    KeyRgb, KeymapConfig, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate,
+    PerformanceConfig, PerformanceUpdate, ProfileState, SocdQuickPair, SwitchType, TelemetryFrame,
 };
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_heartbeat_request, encode_profile_switch_request,
-    encode_read_request, encode_save_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
+    encode_profile_switch_request, encode_read_request, encode_save_request, encode_serial_request,
+    encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -36,8 +37,9 @@ use crate::protocol::memory::{
     validate_brightness, validate_normal_ordering, validate_sleep_timeout,
 };
 use crate::protocol::{
-    KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W, PRODUCT_ID,
-    PROFILE_COUNT, REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
+    KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
+    LATEST_NETBAR_FIRMWARE_FILE, LATEST_STANDARD_FIRMWARE_FILE, PRODUCT_ID, PROFILE_COUNT,
+    REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
 };
 use crate::transport::{HidTransport, HidapiTransport};
 
@@ -503,10 +505,141 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         Ok(snapshot)
     }
 
-    /// Reads a lightweight summary (firmware + active profile) for `device`.
+    /// Reads the 16-byte MCU hardware serial number via opcode `0x1D` as a 32-char hex string.
+    pub fn read_hardware_serial(&mut self) -> Result<String, Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+
+        let request = encode_serial_request();
+        let attempts = self.config.max_attempts.max(1);
+        let mut last_error: Option<Error> = None;
+
+        for attempt in 0..attempts {
+            self.write_report_tracked(&request)?;
+
+            let deadline = Instant::now() + self.config.read_timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    last_error = Some(Error::Timeout {
+                        attempts: attempt + 1,
+                        timeout_ms: self.config.read_timeout.as_millis() as u64,
+                    });
+                    break;
+                }
+
+                let raw_report = match self.transport.read_report_timeout(remaining) {
+                    Ok(Some(buf)) => buf,
+                    Ok(None) => {
+                        last_error = Some(Error::Timeout {
+                            attempts: attempt + 1,
+                            timeout_ms: self.config.read_timeout.as_millis() as u64,
+                        });
+                        break;
+                    }
+                    Err(err) => return Err(self.handle_transport_error(err)),
+                };
+
+                match decode_input_report(&raw_report) {
+                    Ok(InboundFrame::SerialNumber(serial)) => {
+                        self.last_io_at = Some(Instant::now());
+                        return Ok(serial);
+                    }
+                    Ok(InboundFrame::Telemetry(_)) | Ok(InboundFrame::ConfigChanged { .. }) => {
+                        continue;
+                    }
+                    Err(err) => {
+                        last_error = Some(err);
+                        break;
+                    }
+                    Ok(other) => {
+                        last_error = Some(Error::UnexpectedResponse(format!(
+                            "unexpected frame while reading hardware serial: {other:?}"
+                        )));
+                        break;
+                    }
+                }
+            }
+
+            if attempt + 1 < attempts && !self.config.retry_delay.is_zero() {
+                thread::sleep(self.config.retry_delay);
+            }
+        }
+
+        Err(last_error.unwrap_or(Error::Timeout {
+            attempts,
+            timeout_ms: self.config.read_timeout.as_millis() as u64,
+        }))
+    }
+
+    /// Queries firmware edition via opcode `0x74` alongside the current firmware version.
+    pub fn read_firmware_status(&mut self) -> Result<FirmwareStatusInfo, Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+
+        let current = self.read_firmware_version()?;
+        let request = encode_firmware_status_request();
+        self.write_report_tracked(&request)?;
+
+        // Standard retail firmware emits no reply to 0x74 within 200 ms while NetBar firmware replies.
+        let mut is_netbar = false;
+        let deadline = Instant::now() + self.config.read_timeout;
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            if remaining.is_zero() {
+                break;
+            }
+            match self.transport.read_report_timeout(remaining) {
+                Ok(Some(raw)) => match decode_input_report(&raw) {
+                    Ok(InboundFrame::Telemetry(_)) | Ok(InboundFrame::ConfigChanged { .. }) => {
+                        continue;
+                    }
+                    Ok(InboundFrame::FirmwareStatusAck) => {
+                        self.last_io_at = Some(Instant::now());
+                        is_netbar = true;
+                        break;
+                    }
+                    Ok(_) | Err(_) => break,
+                },
+                Ok(None) => break,
+                Err(err) => return Err(self.handle_transport_error(err)),
+            }
+        }
+
+        let (edition, recommended_file) = if is_netbar {
+            (
+                FirmwareEdition::NetBar,
+                LATEST_NETBAR_FIRMWARE_FILE.to_owned(),
+            )
+        } else {
+            (
+                FirmwareEdition::Standard,
+                LATEST_STANDARD_FIRMWARE_FILE.to_owned(),
+            )
+        };
+
+        Ok(FirmwareStatusInfo {
+            update_available: current.update_available,
+            current,
+            edition,
+            recommended_file,
+        })
+    }
+
+    /// Reads a lightweight summary (firmware, MCU serial, and active profile) for `device`.
     pub fn read_device_summary(&mut self, device: DetectedDevice) -> Result<DeviceSummary, Error> {
         let firmware = self.read_firmware_version()?;
         let profiles = self.read_profile_state()?;
+        let hardware_serial = match self.read_hardware_serial() {
+            Ok(serial) => Some(serial),
+            Err(
+                err @ (Error::DeviceDisconnected(_)
+                | Error::NotConnected
+                | Error::PermissionDenied(_)),
+            ) => return Err(err),
+            Err(_) => None,
+        };
         let active_profile_name = profiles
             .profiles
             .get(usize::from(profiles.active_index))
@@ -516,6 +649,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         Ok(DeviceSummary {
             device,
             firmware,
+            hardware_serial,
             active_profile_index: profiles.active_index,
             active_profile_name,
         })

@@ -35,9 +35,10 @@ tester; save while calibrating shows warning “Calibration in progress”.
   (latest 47); `0x3531` uses
   `./firmware/rainy75rtkr/master/0.0.52.uf2` (latest 52).
 - `getUpdateFirmwareStatus`: sends `[BE 74 05 00 ED]`, timeout 200 ms,
-  returns `!response`. `updateFirmware` sets `isNetBar = !data`, so a
-  response/no-response routes between NetBar and standard `.uf2` files. Exact
-  response shape is unknown (not sent).
+  returns `!response`. `updateFirmware` sets `isNetBar = !data`, so no reply
+  routes to standard retail (`0.0.47.uf2`) while a reply routes to NetBar
+  (`0.0.53-netbar.uf2`). **Confirmed** on physical standard retail Rainy 75 RT
+  (`v0.0.43`): `0x74` emits no reply within 500 ms (`Standard` edition).
 - Firmware update notification also shows “新固件已检测到，请及时升级” style
   prompt; `提示内容95` asks whether to continue updating if already latest.
 
@@ -76,13 +77,14 @@ version read **Confirmed**; no DFU or firmware file download was triggered.
 
 ## Device serial number
 
-- UI: sidebar help/settings drawer shows “Device Serial Number”.
+- UI: System & Firmware panel shows both USB descriptor serial (`20240728`) and
+  MCU hardware serial (`0x1D`).
 - Command: `getSerialNumber` sends `[BE 1D 05 00 ED]`, timeout 100 ms.
-- Response handling: `Array.from(e.slice(4,20))` mapped to hex string via a
-  helper (`toString(16).padStart(2,'0')`), i.e. 16 response bytes shown as a
-  32-character hex string.
-- Not sent on hardware under read-only constraint. USB descriptor iSerial
-  string is `20240728`, and Linux `HID_UNIQ` is also `20240728`.
+- **Confirmed** live response on `v0.0.43` (0.36 ms): 21-byte frame
+  `BE 1D 15 00 <16 raw bytes> ED` (no CRC, zero-padded to 1024). Bytes `[4..20]`
+  hex-encode to a 32-character lowercase string
+  (`d949d444568af4c40b6d603c9cfc7a7d`). USB descriptor `iSerial` and Linux
+  `HID_UNIQ` remain `20240728`.
 
 ## Other Settings availability for RT
 
@@ -131,10 +133,10 @@ Hidden for RT:
 
 ## Limitations / unknowns
 
-- Reset/factory/reboot/DFU behaviour was not executed (read-only hardware
-  rule). Whether `0xEF` clears profile names, calibration, and all flash
-  regions beyond settings is firmware-defined and not verified.
-- Exact `0x74` response payload and NetBar detection semantics are not
-  observed.
-- Exact `0x1D` response header/encoding is not observed.
+- Reset/factory/reboot/DFU behaviour (`0xEE`/`0xEF`/`0xFF`/`0xFC`) was not
+  executed (safety gate pending separate explicit consent). Whether `0xEF`
+  clears profile names, calibration, and all flash regions beyond settings is
+  firmware-defined and not verified.
+- Exact `0x74` NetBar response payload on a NetBar unit is not observed (our
+  retail unit returns silence as expected for Standard edition).
 - Firmware `.uf2` files were not downloaded or inspected.

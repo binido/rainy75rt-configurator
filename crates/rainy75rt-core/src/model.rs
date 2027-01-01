@@ -342,12 +342,31 @@ pub struct TelemetryFrame {
     pub averaged: bool,
 }
 
+/// Firmware edition detected by the `0x74` firmware status query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FirmwareEdition {
+    Standard,
+    NetBar,
+}
+
+/// Combined firmware version and `0x74` edition status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwareStatusInfo {
+    pub current: FirmwareVersion,
+    pub edition: FirmwareEdition,
+    pub recommended_file: String,
+    pub update_available: bool,
+}
+
 /// Combined device identity and firmware version returned after connecting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSummary {
     pub device: DetectedDevice,
     pub firmware: FirmwareVersion,
+    pub hardware_serial: Option<String>,
     pub active_profile_index: u8,
     pub active_profile_name: String,
 }

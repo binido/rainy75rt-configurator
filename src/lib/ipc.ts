@@ -13,6 +13,7 @@ import type {
   DeviceSummary,
   DksKeyConfig,
   DynamicEffectPreset,
+  FirmwareStatusInfo,
   GamePresetInfo,
   ImportOptions,
   ImportResult,
@@ -114,6 +115,11 @@ export async function getConnectionStatus(): Promise<ConnectionStatus> {
 export async function getDeviceInfo(): Promise<DeviceSummary> {
   requireDesktop();
   return invoke<DeviceSummary>("get_device_info");
+}
+
+export async function getFirmwareStatus(): Promise<FirmwareStatusInfo> {
+  requireDesktop();
+  return invoke<FirmwareStatusInfo>("get_firmware_status");
 }
 
 export async function readDeviceConfig(): Promise<DeviceSnapshot> {

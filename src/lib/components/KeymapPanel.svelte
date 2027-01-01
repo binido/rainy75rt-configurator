@@ -89,7 +89,8 @@
       {#if selectedEntry}
         <div class="flex items-center gap-2 text-xs">
           <span class="font-mono text-muted-foreground">
-            #{selectedEntry.index} · {layer === "main"
+            #{selectedEntry.index}
+            {layer === "main"
               ? `${selectedEntry.mainLabel} (${selectedEntry.mainCode})`
               : `${selectedEntry.fnLabel} (${selectedEntry.fnCode})`}
           </span>

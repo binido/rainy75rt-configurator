@@ -3,9 +3,10 @@ use crate::model::TelemetryFrame;
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::{
     CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD,
-    MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT,
-    OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE,
-    SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
+    MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ,
+    OPCODE_READ_ALT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT,
+    READ_REQUEST_LEN, REPORT_SIZE, SERIAL_BYTES_LEN, SERIAL_FRAME_LEN, SHORT_ACK_LEN,
+    TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -18,6 +19,8 @@ pub enum InboundFrame {
     },
     WriteAck,
     SaveAck,
+    SerialNumber(String),
+    FirmwareStatusAck,
     Telemetry(TelemetryFrame),
     ConfigChanged {
         profile_index: u8,
@@ -79,9 +82,23 @@ pub fn encode_save_request() -> [u8; REPORT_SIZE] {
 
 /// Encodes a confirmed heartbeat command (`0x00`) into a 1024-byte zero-padded report.
 pub fn encode_heartbeat_request() -> [u8; REPORT_SIZE] {
+    encode_short_command(OPCODE_HEARTBEAT)
+}
+
+/// Encodes a confirmed hardware serial number query (`0x1D`) into a 1024-byte report.
+pub fn encode_serial_request() -> [u8; REPORT_SIZE] {
+    encode_short_command(OPCODE_SERIAL)
+}
+
+/// Encodes a confirmed firmware update/NetBar status query (`0x74`) into a 1024-byte report.
+pub fn encode_firmware_status_request() -> [u8; REPORT_SIZE] {
+    encode_short_command(OPCODE_FW_STATUS)
+}
+
+fn encode_short_command(opcode: u8) -> [u8; REPORT_SIZE] {
     let mut report = [0u8; REPORT_SIZE];
     report[0] = FRAME_START;
-    report[1] = OPCODE_HEARTBEAT;
+    report[1] = opcode;
     report[2] = SHORT_ACK_LEN as u8;
     report[3] = 0x00;
     report[4] = FRAME_END;
@@ -132,12 +149,44 @@ pub fn decode_input_report(report: &[u8]) -> Result<InboundFrame, Error> {
         OPCODE_READ | OPCODE_READ_ALT => decode_read_response(report, opcode, plen),
         OPCODE_WRITE => decode_short_ack(report, plen, InboundFrame::WriteAck),
         OPCODE_SAVE => decode_short_ack(report, plen, InboundFrame::SaveAck),
+        OPCODE_SERIAL => decode_serial_response(report, plen),
+        OPCODE_FW_STATUS => decode_fw_status_response(report, plen),
         OPCODE_TELEMETRY => decode_telemetry_frame(report, plen),
         OPCODE_CONFIG_CHANGE => decode_config_change(report, plen),
         other => Err(Error::UnexpectedResponse(format!(
             "unrecognized inbound opcode 0x{other:02X}"
         ))),
     }
+}
+
+fn decode_serial_response(report: &[u8], plen: usize) -> Result<InboundFrame, Error> {
+    if plen != SERIAL_FRAME_LEN {
+        return Err(Error::InvalidFrame(format!(
+            "serial response frame length {plen}, expected {SERIAL_FRAME_LEN}"
+        )));
+    }
+    if report[SERIAL_FRAME_LEN - 1] != FRAME_END {
+        return Err(Error::InvalidFrame(format!(
+            "invalid serial response end marker 0x{:02X}",
+            report[SERIAL_FRAME_LEN - 1]
+        )));
+    }
+    let mut hex = String::with_capacity(SERIAL_BYTES_LEN * 2);
+    for byte in &report[4..4 + SERIAL_BYTES_LEN] {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(InboundFrame::SerialNumber(hex))
+}
+
+fn decode_fw_status_response(report: &[u8], plen: usize) -> Result<InboundFrame, Error> {
+    if report[plen - 1] != FRAME_END {
+        return Err(Error::InvalidFrame(format!(
+            "invalid firmware status end marker 0x{:02X}",
+            report[plen - 1]
+        )));
+    }
+    Ok(InboundFrame::FirmwareStatusAck)
 }
 
 fn decode_short_ack(

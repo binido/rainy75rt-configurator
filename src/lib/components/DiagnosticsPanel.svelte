@@ -196,7 +196,8 @@
           <div>
             <div class="text-muted-foreground">{m.tester_selected_key()}</div>
             <div class="mt-1 font-mono font-semibold">
-              #{inspectedEntry.index} · {inspectedEntry.mainLabel}
+              #{inspectedEntry.index}
+              {inspectedEntry.mainLabel}
               ({inspectedPreset?.name ?? "-"})
             </div>
           </div>
@@ -229,7 +230,10 @@
       {/if}
     {:else if subTab === "switches"}
       <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs text-muted-foreground">{m.switches_hint()}</p>
+        <p class="text-xs text-muted-foreground">
+          {m.switches_hint()}
+          {m.drag_select_hint()}
+        </p>
         <div class="flex flex-wrap gap-1.5 text-xs">
           <button
             type="button"
@@ -284,6 +288,7 @@
           {switchPresets}
           selectedIndices={selectedSwitchKeys}
           onSelect={toggleSwitchKey}
+          onSelectMany={(indices) => (selectedSwitchKeys = indices)}
         />
       </div>
 

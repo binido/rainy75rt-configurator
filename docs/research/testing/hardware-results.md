@@ -435,3 +435,28 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
 3. **Intentionally deferred per safety policy**:
    - Manual calibration opcodes (`0xFE` start/stop) and writing `top_value` /
      `bot_value` remain unexecuted pending explicit separate user consent.
+
+## Phase 7 read-only system queries (`0x1D` & `0x74`) and UI verification (2027-01-01)
+
+1. **Direct read-only wire probe (`scratch/phase7-readonly-probe.json`)**:
+   - `0x1D` (`BE 1D 05 00 ED`): responded in `0.36 ms` with exact 21-byte frame
+     `be 1d 15 00 d9 49 d4 44 56 8a f4 c4 0b 6d 60 3c 9c fc 7a 7d ed` (no CRC,
+     zero-padded to 1024), decoding to 32-char MCU serial
+     `d949d444568af4c40b6d603c9cfc7a7d`.
+   - `0x74` (`BE 74 05 00 ED`): emitted no HID reply within `500 ms` on retail
+     firmware `v0.0.43`, confirming Standard edition routing (`0.0.47.uf2`).
+2. **Rust `rainy75rt-core` opt-in hardware suite + CLI (`info`, `serial`, `fw-status`)**:
+   - Full reversible RAM suite passed (`1 passed, 0 failed` in `3.72 s`),
+     followed immediately by `rainy75rt-cli info`, `serial`, and `fw-status`
+     confirming `MCU Serial: d949d444568af4c40b6d603c9cfc7a7d` and
+     `Edition (0x74): Standard (0.0.47.uf2)` with **0 USB disconnects** in
+     kernel logs (`journalctl -k`).
+3. **Rendered UI inspection (Orca embedded browser)**:
+   - Verified rendered desktop shell in Light and Dark themes, Release Notes
+     drawer, and Help & Setup drawer via `vite preview` + Orca browser
+     screenshots; caught and fixed horizontal `<pre>` overflow on the Linux
+     `udev` snippet and cleaned user-facing release note labels.
+4. **Intentionally gated per safety policy**:
+   - Destructive/reboot/DFU opcodes (`0xFF`, `0xEE`, `0xEF`, `0xFC`) and manual
+     calibration (`0xFE`) remain unexecuted and disabled pending explicit
+     separate user consent.

@@ -28,12 +28,16 @@ pub const OPCODE_READ_ALT: u8 = 0x01;
 pub const OPCODE_SAVE: u8 = 0x02;
 pub const OPCODE_WRITE: u8 = 0x03;
 pub const OPCODE_READ: u8 = 0x04;
+pub const OPCODE_SERIAL: u8 = 0x1D;
+pub const OPCODE_FW_STATUS: u8 = 0x74;
 pub const OPCODE_CONFIG_CHANGE: u8 = 0xC0;
 pub const OPCODE_TELEMETRY: u8 = 0xFD;
 
 pub const READ_REQUEST_LEN: usize = 11;
 pub const SHORT_ACK_LEN: usize = 5;
 pub const CONFIG_SWITCH_FRAME_LEN: usize = 6;
+pub const SERIAL_FRAME_LEN: usize = 21;
+pub const SERIAL_BYTES_LEN: usize = 16;
 pub const TELEMETRY_979_LEN: usize = 979;
 pub const TELEMETRY_1001_LEN: usize = 1001;
 /// Maximum number of distinct magnetic switch types supported simultaneously.
@@ -57,6 +61,10 @@ pub const BRIGHTNESS_MAX: u8 = 40;
 pub const BRIGHTNESS_WARN_THRESHOLD: u8 = 10;
 /// Latest known official Rainy 75 RT firmware (`v0.0.47`).
 pub const LATEST_KNOWN_FIRMWARE: u32 = 47;
+/// Official standard retail UF2 filename for Rainy 75 RT (`0x352F`).
+pub const LATEST_STANDARD_FIRMWARE_FILE: &str = "0.0.47.uf2";
+/// Official NetBar edition UF2 filename for Rainy 75 RT (`0x352F`).
+pub const LATEST_NETBAR_FIRMWARE_FILE: &str = "0.0.53-netbar.uf2";
 
 /// Minimum Normal-mode actuation and release travel in micrometers (`0.10 mm`).
 pub const NORMAL_TRAVEL_MIN_UM: u16 = 100;

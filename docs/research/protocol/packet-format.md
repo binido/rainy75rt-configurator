@@ -74,8 +74,8 @@ Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 | ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst                                                                |
 | Save `0x02`                  | `BE 02 05 00 ED`      | Confirmed on v0.0.43: emits **no** HID ack frame; legacy `toSave()` ignores `send()` return and returns true |
-| Firmware status `0x74`       | `BE 74 05 00 ED`      | timeout 200 ms                                                                                               |
-| Serial `0x1D`                | `BE 1D 05 00 ED`      | timeout 100 ms                                                                                               |
+| Firmware status `0x74`       | `BE 74 05 00 ED`      | Confirmed on v0.0.43 Standard retail firmware: emits no reply within 200 ms (`isNetBar = false`)             |
+| Serial `0x1D`                | `BE 1D 05 00 ED`      | Confirmed on v0.0.43: responds in ~0.4 ms with 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC)            |
 | Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                                                                                      |
 | Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                                                                                      |
 | Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | Confirmed on v0.0.43: `cfg` = 0..3; echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect         |
@@ -157,6 +157,19 @@ bytes:  BE  FD  E9   03   payload[994]     crcLo crcHi ED
   `0xE68F` → `8F E6`.
 - `plen = 979` variant (`D3 03`) is parsed by the app as 6 × 81 raw values
   averaged per key (Documented, not observed).
+
+### Hardware serial response (`0x1D`) — Confirmed
+
+Logical frame length `plen = 21` (`0x15 0x00`), no CRC, zero-padded to 1024 bytes:
+
+```
+offset:  0   1   2   3   4..19              20
+bytes:  BE  1D  15  00  serial_bytes[16]   ED  (+1003 zero bytes)
+```
+
+- Confirmed on physical Rainy 75 RT (v0.0.43, 0.36 ms):
+  `be 1d 15 00 d9 49 d4 44 56 8a f4 c4 0b 6d 60 3c 9c fc 7a 7d ed` ->
+  `d949d444568af4c40b6d603c9cfc7a7d`.
 
 ### Config-change notification / switch ack (`0xC0`) — Confirmed
 

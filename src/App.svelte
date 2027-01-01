@@ -2,18 +2,24 @@
   import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
+    Activity,
     AlertCircle,
     CheckCircle2,
     Cpu,
-    Download,
+    FolderKanban,
+    HelpCircle,
+    History,
     Keyboard,
+    Layers,
+    Monitor,
+    Moon,
     Plug,
     RefreshCw,
     Save,
     SlidersHorizontal,
     Sun,
     Unplug,
-    Upload,
+    X,
   } from "@lucide/svelte";
   import { m } from "./paraglide/messages.js";
   import { getLocale, setLocale } from "./paraglide/runtime.js";
@@ -24,10 +30,12 @@
   } from "$lib/backupFile.js";
   import AdvancedKeysPanel from "$lib/components/AdvancedKeysPanel.svelte";
   import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
+  import InfoDrawer from "$lib/components/InfoDrawer.svelte";
   import KeymapPanel from "$lib/components/KeymapPanel.svelte";
   import LightingPanel from "$lib/components/LightingPanel.svelte";
   import PerformancePanel from "$lib/components/PerformancePanel.svelte";
   import ProfilesPanel from "$lib/components/ProfilesPanel.svelte";
+  import SystemPanel from "$lib/components/SystemPanel.svelte";
   import {
     applyGamePreset,
     applySocdQuickSetup,
@@ -43,6 +51,7 @@
     getConnectionStatus,
     getDeviceInfo,
     getDynamicEffects,
+    getFirmwareStatus,
     getGamePresets,
     getSupportedKeycodes,
     getSwitchPresets,
@@ -70,19 +79,15 @@
     updatePerKeyLighting,
     updatePerformance,
   } from "$lib/ipc.js";
+  import { formatHex16 } from "$lib/format.js";
+  import { parseTabFromSearch, type AppTab } from "$lib/selection.js";
   import {
-    countKeyModes,
-    countSwitches,
-    formatHex16,
-    formatHex8,
-    formatIntRange,
-    formatSleepTimeout,
-    formatUmAsMm,
-    formatUmRange,
-    modeLabel,
-    summarizeKeymap,
-    switchLabel,
-  } from "$lib/format.js";
+    loadThemePreference,
+    nextThemePreference,
+    resolveIsDark,
+    saveThemePreference,
+    type ThemePreference,
+  } from "$lib/theme.js";
   import type {
     AdvancedKeySlot,
     BackupRestoreScope,
@@ -93,6 +98,7 @@
     DeviceSnapshot,
     DksKeyConfig,
     DynamicEffectPreset,
+    FirmwareStatusInfo,
     GamePresetInfo,
     ImportOptions,
     IpcError,
@@ -108,8 +114,11 @@
   } from "$lib/types.js";
 
   const prefersDark = new MediaQuery("prefers-color-scheme: dark");
+  let themePref = $state<ThemePreference>(loadThemePreference());
+
   $effect(() => {
-    document.documentElement.classList.toggle("dark", prefersDark.current);
+    const isDark = resolveIsDark(themePref, prefersDark.current);
+    document.documentElement.classList.toggle("dark", isDark);
   });
 
   const inDesktop = isDesktopRuntime();
@@ -126,40 +135,76 @@
     summary: null,
   });
   let snapshot = $state<DeviceSnapshot | null>(null);
+  let firmwareStatus = $state<FirmwareStatusInfo | null>(null);
   let loadedSlot = $state<AdvancedKeySlot | null>(null);
   let preImportBackup = $state<ConfigBackup | null>(null);
   let testerRunning = $state(false);
   let telemetry = $state<TelemetryFrame | null>(null);
   let telemetryFrames = $state(0);
-  let activeTab = $state<
-    | "overview"
-    | "keymap"
-    | "performance"
-    | "advanced"
-    | "lighting"
-    | "profiles"
-    | "diagnostics"
-  >("overview");
+  let activeTab = $state<AppTab>(
+    parseTabFromSearch(globalThis.location?.search ?? "", "keymap"),
+  );
+  let openDrawer = $state<"changelog" | "help" | null>(null);
   let hasUnsavedChanges = $state(false);
+  let pendingDisconnectConfirm = $state(false);
+  let pendingHeaderSwitchTarget = $state<number | null>(null);
   let notice = $state<string | null>(null);
   let error = $state<IpcError | null>(null);
-  let showAllKeys = $state(false);
 
   const activeSummary = $derived(status.connected ? status.summary : null);
-  const modeCounts = $derived(
-    snapshot ? countKeyModes(snapshot.performance.modes) : null,
+  const enabledProfiles = $derived(
+    snapshot ? snapshot.profiles.profiles.filter((slot) => slot.enabled) : [],
   );
-  const switchSummary = $derived(
-    snapshot ? countSwitches(snapshot.switches) : [],
+
+  const navItems = $derived<
+    Array<{
+      id: AppTab;
+      label: string;
+      icon: typeof Keyboard;
+      dot?: boolean;
+    }>
+  >([
+    { id: "keymap", label: m.tab_keymap(), icon: Keyboard },
+    { id: "performance", label: m.tab_performance(), icon: SlidersHorizontal },
+    { id: "advanced", label: m.tab_advanced(), icon: Layers },
+    { id: "lighting", label: m.tab_lighting(), icon: Sun },
+    { id: "profiles", label: m.tab_profiles(), icon: FolderKanban },
+    { id: "diagnostics", label: m.tab_diagnostics(), icon: Activity },
+    {
+      id: "system",
+      label: m.tab_system(),
+      icon: Cpu,
+      dot: Boolean(activeSummary?.firmware.updateAvailable),
+    },
+  ]);
+
+  const themeTitle = $derived(
+    themePref === "light"
+      ? m.theme_light()
+      : themePref === "dark"
+        ? m.theme_dark()
+        : m.theme_system(),
   );
-  const keymapSummary = $derived(
-    snapshot ? summarizeKeymap(snapshot.keymap.keys) : null,
-  );
+
+  function cycleTheme() {
+    themePref = nextThemePreference(themePref);
+    saveThemePreference(themePref);
+  }
 
   function toggleLocale() {
     const next = locale === "en" ? "ru" : "en";
     locale = next;
     setLocale(next, { reload: true });
+  }
+
+  function syncUrlTab(tab: AppTab) {
+    try {
+      const url = new globalThis.URL(globalThis.location.href);
+      url.searchParams.set("tab", tab);
+      globalThis.history?.replaceState(null, "", url.toString());
+    } catch {
+      // Ignore in non-standard URL contexts.
+    }
   }
 
   async function runAction(action: () => Promise<void>) {
@@ -176,6 +221,8 @@
       ) {
         status = { connected: false, device: null, summary: null };
         snapshot = null;
+        firmwareStatus = null;
+        testerRunning = false;
         hasUnsavedChanges = false;
       }
     } finally {
@@ -189,6 +236,7 @@
       status = await getConnectionStatus();
       if (!status.connected) {
         snapshot = null;
+        firmwareStatus = null;
         hasUnsavedChanges = false;
       }
     });
@@ -198,16 +246,35 @@
     await runAction(async () => {
       status = await connectDevice(path);
       snapshot = await readDeviceConfig();
+      firmwareStatus = null;
+      hasUnsavedChanges = false;
+      pendingDisconnectConfirm = false;
+      pendingHeaderSwitchTarget = null;
+    });
+  }
+
+  async function performDisconnect(saveFirst: boolean) {
+    pendingDisconnectConfirm = false;
+    if (testerRunning) {
+      await handleStopTester();
+    }
+    await runAction(async () => {
+      if (saveFirst) {
+        await saveToFlash();
+      }
+      status = await disconnectDevice();
+      snapshot = null;
+      firmwareStatus = null;
       hasUnsavedChanges = false;
     });
   }
 
-  async function handleDisconnect() {
-    await runAction(async () => {
-      status = await disconnectDevice();
-      snapshot = null;
-      hasUnsavedChanges = false;
-    });
+  function requestDisconnect() {
+    if (hasUnsavedChanges) {
+      pendingDisconnectConfirm = true;
+      return;
+    }
+    void performDisconnect(false);
   }
 
   async function handleRefreshInfo() {
@@ -218,6 +285,12 @@
         device: summary.device,
         summary,
       };
+    });
+  }
+
+  async function handleCheckFirmwareStatus() {
+    await runAction(async () => {
+      firmwareStatus = await getFirmwareStatus();
     });
   }
 
@@ -268,6 +341,15 @@
   }
 
   async function handleSaveToFlash() {
+    if (testerRunning) {
+      notice = null;
+      error = {
+        code: "tester_active",
+        message: m.save_blocked_tester(),
+        hint: null,
+      };
+      return;
+    }
     await runAction(async () => {
       await saveToFlash();
       hasUnsavedChanges = false;
@@ -304,6 +386,10 @@
   }
 
   async function handleSwitchProfile(profileIndex: number, saveFirst: boolean) {
+    pendingHeaderSwitchTarget = null;
+    if (testerRunning) {
+      await handleStopTester();
+    }
     await runAction(async () => {
       if (saveFirst) {
         await saveToFlash();
@@ -326,6 +412,15 @@
       }
       notice = m.status_profile_switched();
     });
+  }
+
+  function handleHeaderProfileSelect(nextIndex: number) {
+    if (!snapshot || nextIndex === snapshot.profiles.activeIndex) return;
+    if (hasUnsavedChanges) {
+      pendingHeaderSwitchTarget = nextIndex;
+      return;
+    }
+    void handleSwitchProfile(nextIndex, false);
   }
 
   async function handleRenameProfile(profileIndex: number, name: string) {
@@ -499,16 +594,7 @@
     });
   }
 
-  async function selectTab(
-    next:
-      | "overview"
-      | "keymap"
-      | "performance"
-      | "advanced"
-      | "lighting"
-      | "profiles"
-      | "diagnostics",
-  ) {
+  async function selectTab(next: AppTab) {
     if (
       activeTab === "diagnostics" &&
       next !== "diagnostics" &&
@@ -517,6 +603,7 @@
       await handleStopTester();
     }
     activeTab = next;
+    syncUrlTab(next);
   }
 
   async function handleStartTester() {
@@ -609,35 +696,27 @@
   <title>{m.app_title()}</title>
 </svelte:head>
 
-<div class="mx-auto flex min-h-screen max-w-5xl flex-col gap-5 p-6">
+<div class="flex min-h-screen flex-col bg-background text-foreground">
   <header
-    class="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4"
+    class="sticky top-0 z-20 flex h-13 items-center justify-between gap-3 border-b border-border bg-card px-4"
   >
-    <div>
-      <div class="flex items-center gap-2.5">
-        <Keyboard class="size-5 text-foreground" />
-        <h1 class="text-xl font-semibold tracking-tight">{m.app_title()}</h1>
-        {#if hasUnsavedChanges}
-          <span
-            class="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
-          >
-            {m.status_unsaved()}
-          </span>
-        {/if}
+    <div class="flex min-w-0 items-center gap-3">
+      <div class="flex items-center gap-2">
+        <Keyboard class="size-4 shrink-0 text-foreground" />
+        <span class="truncate text-sm font-semibold tracking-tight">
+          Rainy 75 RT
+        </span>
       </div>
-      <p class="mt-1 text-sm text-muted-foreground">{m.app_subtitle()}</p>
-    </div>
 
-    <div class="flex flex-wrap items-center gap-2">
       <span
-        class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+        class={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
           status.connected
-            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
             : "border-border bg-muted text-muted-foreground"
         }`}
       >
         <span
-          class={`size-2 rounded-full ${
+          class={`size-1.5 rounded-full ${
             status.connected ? "bg-emerald-500" : "bg-muted-foreground/50"
           }`}
         ></span>
@@ -648,690 +727,452 @@
             : m.status_disconnected()}
       </span>
 
+      {#if snapshot && enabledProfiles.length > 0}
+        <select
+          aria-label={m.label_active_profile()}
+          disabled={busy}
+          value={snapshot.profiles.activeIndex}
+          onchange={(event) =>
+            handleHeaderProfileSelect(Number(event.currentTarget.value))}
+          class="h-7 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground"
+        >
+          {#each enabledProfiles as slot (slot.index)}
+            <option value={slot.index}>
+              #{slot.index + 1}
+              {slot.name}
+            </option>
+          {/each}
+        </select>
+      {/if}
+
+      {#if hasUnsavedChanges}
+        <span
+          class="hidden rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 sm:inline-block dark:text-amber-300"
+        >
+          {m.status_unsaved()}
+        </span>
+      {/if}
+    </div>
+
+    <div class="flex shrink-0 items-center gap-1.5">
+      {#if inDesktop && status.connected}
+        <button
+          type="button"
+          class={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-opacity disabled:opacity-50 ${
+            hasUnsavedChanges
+              ? "bg-primary text-primary-foreground hover:opacity-90"
+              : "border border-border bg-background text-foreground hover:bg-accent"
+          }`}
+          disabled={busy || testerRunning}
+          title={testerRunning
+            ? m.save_blocked_tester()
+            : m.action_save_flash()}
+          onclick={handleSaveToFlash}
+        >
+          <Save class="size-3.5" />
+          <span class="hidden sm:inline">{m.action_save_flash()}</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          disabled={busy}
+          title={m.action_disconnect()}
+          onclick={requestDisconnect}
+        >
+          <Unplug class="size-3.5" />
+          <span class="hidden md:inline">{m.action_disconnect()}</span>
+        </button>
+      {/if}
+
       <button
         type="button"
-        class="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground hover:bg-accent"
+        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+        title={themeTitle}
+        aria-label={themeTitle}
+        onclick={cycleTheme}
+      >
+        {#if themePref === "light"}
+          <Sun class="size-3.5" />
+        {:else if themePref === "dark"}
+          <Moon class="size-3.5" />
+        {:else}
+          <Monitor class="size-3.5" />
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        class="inline-flex h-8 items-center rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
         onclick={toggleLocale}
       >
         {locale.toUpperCase()}
       </button>
 
-      {#if inDesktop}
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
-          disabled={busy}
-          onclick={handleRefreshDevices}
-        >
-          <RefreshCw class="size-3.5" />
-          {m.action_refresh_devices()}
-        </button>
+      <button
+        type="button"
+        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+        title={m.action_changelog()}
+        aria-label={m.action_changelog()}
+        onclick={() => (openDrawer = "changelog")}
+      >
+        <History class="size-3.5" />
+      </button>
 
-        {#if status.connected}
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            disabled={busy}
-            onclick={handleSaveToFlash}
-          >
-            <Save class="size-3.5" />
-            {m.action_save_flash()}
-          </button>
-
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
-            disabled={busy}
-            onclick={handleDisconnect}
-          >
-            <Unplug class="size-3.5" />
-            {m.action_disconnect()}
-          </button>
-        {/if}
-      {/if}
+      <button
+        type="button"
+        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+        title={m.action_help()}
+        aria-label={m.action_help()}
+        onclick={() => (openDrawer = "help")}
+      >
+        <HelpCircle class="size-3.5" />
+      </button>
     </div>
   </header>
 
-  {#if !inDesktop}
-    <section class="rounded-lg border border-border bg-card p-4 text-sm">
-      <div class="flex items-start gap-2.5">
-        <AlertCircle class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div>
-          <h2 class="font-medium">{m.runtime_browser_notice_title()}</h2>
-          <p class="mt-1 text-muted-foreground">
-            {m.runtime_browser_notice_body()}
-          </p>
-        </div>
-      </div>
-    </section>
-  {/if}
-
-  {#if notice}
-    <section
-      class="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300"
-    >
-      <CheckCircle2 class="size-4 shrink-0" />
-      <span>{notice}</span>
-    </section>
-  {/if}
-
-  {#if error}
-    <section
+  {#if pendingDisconnectConfirm}
+    <div
       role="alert"
-      class="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+      class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs"
     >
-      <div class="flex items-start gap-2.5">
-        <AlertCircle class="mt-0.5 size-4 shrink-0" />
-        <div>
-          <p class="font-medium">
-            {m.error_prefix()} ({error.code}): {error.message}
-          </p>
-          {#if error.hint}
-            <p class="mt-1 text-xs opacity-90">{error.hint}</p>
-          {/if}
-        </div>
+      <span class="text-amber-900 dark:text-amber-200">
+        {m.disconnect_unsaved_warning()}
+      </span>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground"
+          disabled={busy}
+          onclick={() => performDisconnect(true)}
+        >
+          {m.action_save_and_disconnect()}
+        </button>
+        <button
+          type="button"
+          class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent"
+          disabled={busy}
+          onclick={() => performDisconnect(false)}
+        >
+          {m.action_discard_and_disconnect()}
+        </button>
+        <button
+          type="button"
+          class="rounded-md border border-border bg-background px-2.5 py-1"
+          onclick={() => (pendingDisconnectConfirm = false)}
+        >
+          {m.action_cancel()}
+        </button>
       </div>
-    </section>
+    </div>
   {/if}
 
-  {#if inDesktop}
-    <section class="rounded-lg border border-border bg-card p-4">
-      <h2 class="text-sm font-semibold">{m.section_devices()}</h2>
+  {#if pendingHeaderSwitchTarget !== null}
+    <div
+      role="alert"
+      class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs"
+    >
+      <span class="text-amber-900 dark:text-amber-200">
+        {m.profile_unsaved_warning()}
+      </span>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground"
+          disabled={busy}
+          onclick={() =>
+            pendingHeaderSwitchTarget !== null &&
+            handleSwitchProfile(pendingHeaderSwitchTarget, true)}
+        >
+          {m.profile_save_and_switch()}
+        </button>
+        <button
+          type="button"
+          class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent"
+          disabled={busy}
+          onclick={() =>
+            pendingHeaderSwitchTarget !== null &&
+            handleSwitchProfile(pendingHeaderSwitchTarget, false)}
+        >
+          {m.profile_discard_and_switch()}
+        </button>
+        <button
+          type="button"
+          class="rounded-md border border-border bg-background px-2.5 py-1"
+          onclick={() => (pendingHeaderSwitchTarget = null)}
+        >
+          {m.action_cancel()}
+        </button>
+      </div>
+    </div>
+  {/if}
 
-      {#if devices.length === 0}
-        <p class="mt-2 text-sm text-muted-foreground">{m.devices_empty()}</p>
-      {:else}
-        <div class="mt-3 flex flex-col gap-2">
-          {#each devices as dev (dev.path)}
-            <div
-              class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background p-3 text-sm"
-            >
-              <div class="space-y-0.5">
-                <p class="font-medium">
-                  {dev.product ?? "Rainy 75 RT"}
-                  <span class="font-normal text-muted-foreground">
-                    ({dev.manufacturer ?? "Wob Lab"})
-                  </span>
-                </p>
-                <p class="font-mono text-xs text-muted-foreground">
-                  {formatHex16(dev.vendorId)}:{formatHex16(dev.productId)} · IF {dev.interfaceNumber}
-                  · 0x{formatHex16(dev.usagePage)}:0x{formatHex16(dev.usage)} · {dev.path}
-                </p>
-              </div>
-
-              {#if status.connected && status.device?.path === dev.path}
-                <span
-                  class="text-xs font-medium text-emerald-700 dark:text-emerald-300"
-                >
-                  {m.status_connected()}
-                </span>
-              {:else}
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                  disabled={busy}
-                  onclick={() => handleConnect(dev.path)}
-                >
-                  <Plug class="size-3.5" />
-                  {m.action_connect()}
-                </button>
-              {/if}
-            </div>
-          {/each}
+  {#if notice || error}
+    <div class="border-b border-border bg-card px-4 py-2">
+      {#if notice}
+        <div
+          class="flex items-center justify-between gap-2 text-xs text-emerald-700 dark:text-emerald-300"
+        >
+          <span class="flex items-center gap-2">
+            <CheckCircle2 class="size-3.5 shrink-0" />
+            <span>{notice}</span>
+          </span>
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-accent"
+            aria-label={m.action_close()}
+            onclick={() => (notice = null)}
+          >
+            <X class="size-3.5" />
+          </button>
         </div>
       {/if}
-    </section>
+      {#if error}
+        <div
+          role="alert"
+          class="flex items-start justify-between gap-2 text-xs text-destructive"
+        >
+          <span class="flex items-start gap-2">
+            <AlertCircle class="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              <strong class="font-medium">
+                {m.error_prefix()} ({error.code}):
+              </strong>
+              {error.message}
+              {#if error.hint}
+                <span class="ml-1 opacity-85">{error.hint}</span>
+              {/if}
+            </span>
+          </span>
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-accent"
+            aria-label={m.action_close()}
+            onclick={() => (error = null)}
+          >
+            <X class="size-3.5" />
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
-    {#if activeSummary}
-      <section class="rounded-lg border border-border bg-card p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="flex items-center gap-2 text-sm font-semibold">
-            <Cpu class="size-4" />
-            {m.section_device_info()}
-          </h2>
-          <div class="flex flex-wrap gap-2">
+  {#if status.connected && snapshot && activeSummary}
+    <div class="flex flex-1 flex-col lg:flex-row">
+      <aside
+        class="border-b border-border bg-sidebar lg:flex lg:w-52 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-b-0"
+      >
+        <nav
+          class="flex gap-1 overflow-x-auto p-2 lg:flex-col"
+          aria-label="Workspace"
+        >
+          {#each navItems as item (item.id)}
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
-              disabled={busy}
-              onclick={handleExportBackup}
+              class={`flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                activeTab === item.id
+                  ? "bg-primary text-primary-foreground"
+                  : "text-sidebar-foreground hover:bg-sidebar-accent"
+              }`}
+              onclick={() => selectTab(item.id)}
             >
-              <Download class="size-3.5" />
-              {m.action_export_backup()}
+              <span class="flex items-center gap-2">
+                <item.icon class="size-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </span>
+              {#if item.dot}
+                <span
+                  class="size-2 shrink-0 rounded-full bg-amber-500"
+                  title={m.firmware_update_available()}
+                ></span>
+              {/if}
             </button>
-            <label
-              class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
-            >
-              <Upload class="size-3.5" />
-              {m.action_restore_backup()}
-              <input
-                type="file"
-                accept=".json,application/json"
-                disabled={busy}
-                onchange={handleRestoreFile}
-                class="hidden"
-              />
-            </label>
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
-              disabled={busy}
-              onclick={handleRefreshInfo}
-            >
-              {m.action_refresh_info()}
-            </button>
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
-              disabled={busy}
-              onclick={handleReadConfig}
-            >
-              {m.action_read_config()}
-            </button>
+          {/each}
+        </nav>
+
+        <div
+          class="hidden border-t border-sidebar-border px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground lg:block"
+        >
+          <div>{activeSummary.firmware.display}</div>
+          <div>
+            {formatHex16(activeSummary.device.vendorId)}:{formatHex16(
+              activeSummary.device.productId,
+            )}
           </div>
         </div>
+      </aside>
 
-        <dl
-          class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2"
-        >
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_product()}</dt>
-            <dd class="font-medium">
-              {activeSummary.device.product ?? "Rainy 75 RT"}
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_manufacturer()}</dt>
-            <dd class="font-medium">
-              {activeSummary.device.manufacturer ?? "Wob Lab"}
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_usb_id()}</dt>
-            <dd class="font-mono">
-              {formatHex16(activeSummary.device.vendorId)}:{formatHex16(
-                activeSummary.device.productId,
-              )}
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_serial()}</dt>
-            <dd class="font-mono">
-              {activeSummary.device.serialNumber ?? "-"}
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_interface()}</dt>
-            <dd class="font-mono">
-              IF {activeSummary.device.interfaceNumber} (0x{formatHex16(
-                activeSummary.device.usagePage,
-              )}:0x{formatHex16(activeSummary.device.usage)})
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_path()}</dt>
-            <dd class="font-mono text-xs">{activeSummary.device.path}</dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_firmware()}</dt>
-            <dd class="font-mono">
-              {activeSummary.firmware.display}
-              <span class="ml-1.5 font-sans text-xs text-muted-foreground">
-                ({activeSummary.firmware.updateAvailable
-                  ? m.firmware_update_available()
-                  : m.firmware_up_to_date()})
-              </span>
-            </dd>
-          </div>
-          <div
-            class="flex justify-between gap-2 border-b border-border/60 py-1"
-          >
-            <dt class="text-muted-foreground">{m.label_active_profile()}</dt>
-            <dd class="font-medium">
-              #{activeSummary.activeProfileIndex + 1}
-              {activeSummary.activeProfileName}
-            </dd>
-          </div>
-        </dl>
-      </section>
-    {/if}
-
-    {#if snapshot}
-      <nav class="flex flex-wrap gap-2 border-b border-border pb-2">
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "overview"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("overview")}
-        >
-          {m.tab_overview()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "keymap"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("keymap")}
-        >
-          {m.tab_keymap()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "performance"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("performance")}
-        >
-          {m.tab_performance()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "advanced"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("advanced")}
-        >
-          {m.tab_advanced()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "lighting"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("lighting")}
-        >
-          {m.tab_lighting()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "profiles"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("profiles")}
-        >
-          {m.tab_profiles()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
-            activeTab === "diagnostics"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-card hover:bg-accent"
-          }`}
-          onclick={() => selectTab("diagnostics")}
-        >
-          {m.tab_diagnostics()}
-        </button>
-      </nav>
-
-      {#if activeTab === "keymap"}
-        <KeymapPanel
-          keymap={snapshot.keymap}
-          {keycodes}
-          {busy}
-          onRemap={handleRemapKey}
-          onClear={handleClearKey}
-        />
-      {:else if activeTab === "performance"}
-        <PerformancePanel
-          keys={snapshot.keymap.keys}
-          performance={snapshot.performance}
-          {presets}
-          {busy}
-          onApplyPerformance={handleUpdatePerformance}
-          onApplyPreset={handleApplyPreset}
-        />
-      {:else if activeTab === "advanced"}
-        <AdvancedKeysPanel
-          keymap={snapshot.keymap}
-          {keycodes}
-          {loadedSlot}
-          {busy}
-          onSetSocd={handleSetSocd}
-          onClearSocd={handleClearSocd}
-          onQuickSocd={handleQuickSocd}
-          onClearAllSocd={handleClearAllSocd}
-          onLoadSlot={handleLoadAdvancedSlot}
-          onSetCombo={handleSetCombo}
-          onSetDks={handleSetDks}
-          onClearAdvanced={handleClearAdvanced}
-        />
-      {:else if activeTab === "lighting"}
-        <LightingPanel
-          keys={snapshot.keymap.keys}
-          lighting={snapshot.lighting}
-          {effects}
-          {busy}
-          onUpdateGlobal={handleUpdateLightingGlobal}
-          onUpdatePerKey={handleUpdatePerKeyLighting}
-        />
-      {:else if activeTab === "profiles"}
-        <ProfilesPanel
-          profiles={snapshot.profiles}
-          firmware={snapshot.firmware}
-          {hasUnsavedChanges}
-          {preImportBackup}
-          {busy}
-          onSwitchProfile={handleSwitchProfile}
-          onRenameProfile={handleRenameProfile}
-          onToggleProfileEnabled={handleToggleProfileEnabled}
-          onExportSections={handleExportSections}
-          onImportConfig={handleImportConfig}
-          onUndoImport={handleUndoImport}
-        />
-      {:else if activeTab === "diagnostics"}
-        <DiagnosticsPanel
-          keys={snapshot.keymap.keys}
-          switches={snapshot.switches}
-          {switchPresets}
-          calibration={snapshot.calibration}
-          {testerRunning}
-          {telemetry}
-          {telemetryFrames}
-          {busy}
-          onStartTester={handleStartTester}
-          onStopTester={handleStopTester}
-          onSetSwitchBodies={handleSetSwitchBodies}
-          onSetAutoCalibration={handleSetAutoCalibration}
-        />
-      {:else}
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <section class="rounded-lg border border-border bg-card p-4">
-            <h2 class="text-sm font-semibold">{m.section_profiles()}</h2>
-            <ul class="mt-3 space-y-2 text-sm">
-              {#each snapshot.profiles.profiles as slot (slot.index)}
-                <li
-                  class="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2"
-                >
-                  <span class="font-medium">#{slot.index + 1} {slot.name}</span>
-                  <div class="flex items-center gap-1.5 text-xs">
-                    {#if slot.active}
-                      <span
-                        class="rounded bg-primary px-1.5 py-0.5 text-primary-foreground"
-                      >
-                        {m.profile_active()}
-                      </span>
-                    {/if}
-                    <span
-                      class="rounded border border-border px-1.5 py-0.5 text-muted-foreground"
-                    >
-                      {slot.enabled
-                        ? m.profile_enabled()
-                        : m.profile_disabled()}
-                    </span>
-                  </div>
-                </li>
-              {/each}
-            </ul>
+      <main class="min-w-0 flex-1 overflow-y-auto p-4 lg:p-6">
+        <div class="mx-auto max-w-5xl">
+          {#if activeTab === "keymap"}
+            <KeymapPanel
+              keymap={snapshot.keymap}
+              {keycodes}
+              {busy}
+              onRemap={handleRemapKey}
+              onClear={handleClearKey}
+            />
+          {:else if activeTab === "performance"}
+            <PerformancePanel
+              keys={snapshot.keymap.keys}
+              performance={snapshot.performance}
+              {presets}
+              {busy}
+              onApplyPerformance={handleUpdatePerformance}
+              onApplyPreset={handleApplyPreset}
+            />
+          {:else if activeTab === "advanced"}
+            <AdvancedKeysPanel
+              keymap={snapshot.keymap}
+              {keycodes}
+              {loadedSlot}
+              {busy}
+              onSetSocd={handleSetSocd}
+              onClearSocd={handleClearSocd}
+              onQuickSocd={handleQuickSocd}
+              onClearAllSocd={handleClearAllSocd}
+              onLoadSlot={handleLoadAdvancedSlot}
+              onSetCombo={handleSetCombo}
+              onSetDks={handleSetDks}
+              onClearAdvanced={handleClearAdvanced}
+            />
+          {:else if activeTab === "lighting"}
+            <LightingPanel
+              keys={snapshot.keymap.keys}
+              lighting={snapshot.lighting}
+              {effects}
+              {busy}
+              onUpdateGlobal={handleUpdateLightingGlobal}
+              onUpdatePerKey={handleUpdatePerKeyLighting}
+            />
+          {:else if activeTab === "profiles"}
+            <ProfilesPanel
+              profiles={snapshot.profiles}
+              firmware={snapshot.firmware}
+              {hasUnsavedChanges}
+              {preImportBackup}
+              {busy}
+              onSwitchProfile={handleSwitchProfile}
+              onRenameProfile={handleRenameProfile}
+              onToggleProfileEnabled={handleToggleProfileEnabled}
+              onExportSections={handleExportSections}
+              onImportConfig={handleImportConfig}
+              onUndoImport={handleUndoImport}
+            />
+          {:else if activeTab === "diagnostics"}
+            <DiagnosticsPanel
+              keys={snapshot.keymap.keys}
+              switches={snapshot.switches}
+              {switchPresets}
+              calibration={snapshot.calibration}
+              {testerRunning}
+              {telemetry}
+              {telemetryFrames}
+              {busy}
+              onStartTester={handleStartTester}
+              onStopTester={handleStopTester}
+              onSetSwitchBodies={handleSetSwitchBodies}
+              onSetAutoCalibration={handleSetAutoCalibration}
+            />
+          {:else}
+            <SystemPanel
+              summary={activeSummary}
+              {snapshot}
+              {firmwareStatus}
+              {busy}
+              onRefreshInfo={handleRefreshInfo}
+              onReloadConfig={handleReadConfig}
+              onCheckFirmwareStatus={handleCheckFirmwareStatus}
+              onExportBackup={handleExportBackup}
+              onRestoreFile={handleRestoreFile}
+            />
+          {/if}
+        </div>
+      </main>
+    </div>
+  {:else}
+    <main class="flex flex-1 items-center justify-center p-6">
+      <div class="w-full max-w-lg space-y-4">
+        {#if !inDesktop}
+          <section class="rounded-lg border border-border bg-card p-5 text-sm">
+            <div class="flex items-start gap-3">
+              <AlertCircle
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+              <div class="space-y-1">
+                <h1 class="font-semibold">
+                  {m.runtime_browser_notice_title()}
+                </h1>
+                <p class="text-xs leading-relaxed text-muted-foreground">
+                  {m.runtime_browser_notice_body()}
+                </p>
+              </div>
+            </div>
           </section>
+        {:else}
+          <section class="rounded-lg border border-border bg-card p-5">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h1 class="text-base font-semibold">{m.welcome_title()}</h1>
+                <p class="mt-1 text-xs text-muted-foreground">
+                  {m.welcome_hint()}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+                disabled={busy}
+                onclick={handleRefreshDevices}
+              >
+                <RefreshCw class="size-3.5" />
+                {m.action_refresh_devices()}
+              </button>
+            </div>
 
-          <section class="rounded-lg border border-border bg-card p-4">
-            <h2 class="flex items-center gap-2 text-sm font-semibold">
-              <SlidersHorizontal class="size-4" />
-              {m.section_performance()}
-            </h2>
-            {#if modeCounts}
-              <dl class="mt-3 space-y-2 text-sm">
-                <div
-                  class="flex justify-between gap-2 border-b border-border/60 py-1"
-                >
-                  <dt class="text-muted-foreground">{m.label_modes()}</dt>
-                  <dd class="font-mono text-xs">
-                    Normal {modeCounts.normal} · RT {modeCounts.rt} · RT-Pro {modeCounts.rtPro}
-                  </dd>
-                </div>
-                <div
-                  class="flex justify-between gap-2 border-b border-border/60 py-1"
-                >
-                  <dt class="text-muted-foreground">
-                    {m.label_normal_actuation()}
-                  </dt>
-                  <dd class="font-mono text-xs">
-                    {formatUmRange(snapshot.performance.normalPressUm)} /
-                    {formatUmRange(snapshot.performance.normalReturnUm)}
-                  </dd>
-                </div>
-                <div
-                  class="flex justify-between gap-2 border-b border-border/60 py-1"
-                >
-                  <dt class="text-muted-foreground">
-                    {m.label_rt_sensitivity()}
-                  </dt>
-                  <dd class="font-mono text-xs">
-                    {formatUmRange(snapshot.performance.rtPressUm)} /
-                    {formatUmRange(snapshot.performance.rtReturnUm)}
-                  </dd>
-                </div>
-                <div
-                  class="flex justify-between gap-2 border-b border-border/60 py-1"
-                >
-                  <dt class="text-muted-foreground">{m.label_dead_zones()}</dt>
-                  <dd class="font-mono text-xs">
-                    {formatUmRange(snapshot.performance.topDeadZoneUm)} /
-                    {formatUmRange(snapshot.performance.bottomDeadZoneUm)}
-                  </dd>
-                </div>
-                <div class="flex justify-between gap-2 py-1">
-                  <dt class="text-muted-foreground">
-                    {m.label_rt_pro_initial()}
-                  </dt>
-                  <dd class="font-mono text-xs">
-                    {formatUmRange(snapshot.performance.rtProInitialPressUm)}
-                  </dd>
-                </div>
-              </dl>
+            {#if devices.length === 0}
+              <p
+                class="mt-4 rounded-md border border-border bg-muted/40 p-3.5 text-xs text-muted-foreground"
+              >
+                {m.devices_empty()}
+              </p>
+            {:else}
+              <div class="mt-4 space-y-2">
+                {#each devices as dev (dev.path)}
+                  <div
+                    class="flex items-center justify-between gap-3 rounded-md border border-border bg-background p-3"
+                  >
+                    <div class="min-w-0 space-y-0.5">
+                      <p class="truncate text-sm font-medium">
+                        {dev.product ?? "Rainy 75 RT"}
+                      </p>
+                      <p
+                        class="truncate font-mono text-[11px] text-muted-foreground"
+                      >
+                        {formatHex16(dev.vendorId)}:{formatHex16(dev.productId)}
+                        IF {dev.interfaceNumber}
+                        {dev.path}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      disabled={busy}
+                      onclick={() => handleConnect(dev.path)}
+                    >
+                      <Plug class="size-3.5" />
+                      {m.action_connect()}
+                    </button>
+                  </div>
+                {/each}
+              </div>
             {/if}
           </section>
+        {/if}
+      </div>
+    </main>
+  {/if}
 
-          <section class="rounded-lg border border-border bg-card p-4">
-            <h2 class="flex items-center gap-2 text-sm font-semibold">
-              <Sun class="size-4" />
-              {m.section_lighting()}
-            </h2>
-            <dl class="mt-3 space-y-2 text-sm">
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_backlight()}</dt>
-                <dd class="font-medium">
-                  {snapshot.lighting.enabled ? m.value_on() : m.value_off()}
-                </dd>
-              </div>
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_effect()}</dt>
-                <dd class="font-mono text-xs">
-                  {snapshot.lighting.effect.name} (0x{formatHex8(
-                    snapshot.lighting.effect.rawByte,
-                  )})
-                </dd>
-              </div>
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_hsv_speed()}</dt>
-                <dd class="font-mono text-xs">
-                  H {snapshot.lighting.hue} · S {snapshot.lighting.saturation} · V
-                  {snapshot.lighting.brightness}/40 · Spd {snapshot.lighting
-                    .speed}
-                </dd>
-              </div>
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_indicators()}</dt>
-                <dd class="font-mono text-xs">
-                  Caps {snapshot.lighting.capsIndicator
-                    ? m.value_on()
-                    : m.value_off()} · Fn {snapshot.lighting.fnIndicator
-                    ? m.value_on()
-                    : m.value_off()} · Win {snapshot.lighting.winLockIndicator
-                    ? m.value_on()
-                    : m.value_off()} · Tactile {snapshot.lighting.tactileLight
-                    ? m.value_on()
-                    : m.value_off()}
-                </dd>
-              </div>
-              <div class="flex justify-between gap-2 py-1">
-                <dt class="text-muted-foreground">
-                  {m.label_sleep_timeout()}
-                </dt>
-                <dd class="font-mono text-xs">
-                  {formatSleepTimeout(
-                    snapshot.lighting.sleepTimeoutSecs,
-                    m.value_never(),
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <section class="rounded-lg border border-border bg-card p-4">
-            <h2 class="text-sm font-semibold">
-              {m.section_switches_calibration()}
-            </h2>
-            <dl class="mt-3 space-y-2 text-sm">
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_switches()}</dt>
-                <dd class="text-right text-xs">
-                  {#each switchSummary as item (item.label)}
-                    <div>{item.label}: {item.count}</div>
-                  {/each}
-                </dd>
-              </div>
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">
-                  {m.label_auto_calibration()}
-                </dt>
-                <dd class="font-medium">
-                  {snapshot.calibration.autoCalibrationEnabled
-                    ? m.value_on()
-                    : m.value_off()}
-                </dd>
-              </div>
-              <div
-                class="flex justify-between gap-2 border-b border-border/60 py-1"
-              >
-                <dt class="text-muted-foreground">{m.label_adc_top()}</dt>
-                <dd class="font-mono text-xs">
-                  {formatIntRange(snapshot.calibration.topAdc)}
-                </dd>
-              </div>
-              <div class="flex justify-between gap-2 py-1">
-                <dt class="text-muted-foreground">{m.label_adc_bottom()}</dt>
-                <dd class="font-mono text-xs">
-                  {formatIntRange(snapshot.calibration.bottomAdc)}
-                </dd>
-              </div>
-            </dl>
-          </section>
-        </div>
-
-        <section class="rounded-lg border border-border bg-card p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-semibold">{m.section_keymap()}</h2>
-              {#if keymapSummary}
-                <p class="mt-0.5 text-xs text-muted-foreground">
-                  {m.label_keymap_summary()}: {keymapSummary.fnBindings} /
-                  {keymapSummary.socdOverrides} / {keymapSummary.comboKeys} /
-                  {keymapSummary.dksKeys}
-                </p>
-              {/if}
-            </div>
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
-              onclick={() => (showAllKeys = !showAllKeys)}
-            >
-              {showAllKeys
-                ? m.action_hide_all_keys()
-                : m.action_show_all_keys()}
-            </button>
-          </div>
-
-          {#if showAllKeys}
-            <div
-              class="mt-3 max-h-80 overflow-auto rounded-md border border-border"
-            >
-              <table class="w-full text-left font-mono text-xs">
-                <thead class="sticky top-0 bg-muted text-muted-foreground">
-                  <tr>
-                    <th class="px-2.5 py-1.5">{m.col_index()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_main()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_fn()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_mode()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_normal_press()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_rt_press()}</th>
-                    <th class="px-2.5 py-1.5">{m.col_switch()}</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-border/60 bg-background">
-                  {#each snapshot.keymap.keys as key (key.index)}
-                    <tr>
-                      <td class="px-2.5 py-1 text-muted-foreground">
-                        {key.index}
-                      </td>
-                      <td class="px-2.5 py-1 font-medium">{key.mainLabel}</td>
-                      <td class="px-2.5 py-1">
-                        {key.fnLabel}{key.fnFixed ? " *" : ""}
-                      </td>
-                      <td class="px-2.5 py-1">
-                        {modeLabel(snapshot.performance.modes[key.index])}
-                      </td>
-                      <td class="px-2.5 py-1">
-                        {formatUmAsMm(
-                          snapshot.performance.normalPressUm[key.index],
-                        )}
-                      </td>
-                      <td class="px-2.5 py-1">
-                        {formatUmAsMm(
-                          snapshot.performance.rtPressUm[key.index],
-                        )}
-                      </td>
-                      <td class="px-2.5 py-1">
-                        {switchLabel(snapshot.switches[key.index])}
-                      </td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
-        </section>
-      {/if}
-    {/if}
+  {#if openDrawer}
+    <InfoDrawer mode={openDrawer} onClose={() => (openDrawer = null)} />
   {/if}
 </div>

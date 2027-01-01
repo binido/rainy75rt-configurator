@@ -5,18 +5,22 @@ Research status: `Confirmed`, `Documented`, `Inferred`, or `Unknown` (see
 protocol is involved, `Not applicable` for pure UI/static features, or
 `Documented (absent)` for features confirmed not to exist for this model.
 
-Implementation and test columns reflect the verified state after Phase 6
-(non-destructive scope) on Linux: HID transport, protocol codec, confirmed
-`0x03` writes with readback verification, `0x02` Save, `0xC0` profile switching
-with unsaved-changes guard, profile rename and 3/4 toggles, selective schema v2
-JSON export and firmware-checked import with auto pre-import backup, Main/Fn
-keymap editing, global + per-key RGB editing, full 8-region Hall-effect
-performance editing with clean-room presets, SOCD/Combo/DKS editing, live
-~25 Hz Key Tester streaming (1001-byte + 979-byte decoder), fixed 4-switch body
-editing, auto-calibration toggle, ADC calibration bounds inspector, and offline
-calibration guide across `rainy75rt-core`, `rainy75rt-cli`, `src-tauri`, and
-the Svelte 5 UI. Manual `0xFE` calibration writes, resets, reboot, and firmware
-updates remain intentionally gated until separately authorized.
+Implementation and test columns reflect the verified state after Phase 7
+(non-destructive scope) on Linux: HID transport (with graceful close settle and
+telemetry burst drain eliminating Linux USB disconnects), protocol codec,
+confirmed `0x03` writes with readback verification, `0x02` Save, `0x1D` MCU
+serial query, `0x74` firmware edition query, `0xC0` profile switching with
+unsaved-changes guard, profile rename and 3/4 toggles, selective schema v2 JSON
+export and firmware-checked import with auto pre-import backup, Main/Fn keymap
+editing, global + per-key RGB editing, full 8-region Hall-effect performance
+editing with clean-room presets, SOCD/Combo/DKS editing, live ~25 Hz Key Tester
+streaming (1001-byte + 979-byte decoder), fixed 4-switch body editing,
+auto-calibration toggle, ADC calibration bounds inspector, offline calibration
+guide, and redesigned desktop UI (sidebar shell, drag-select 81-key canvas,
+System/Light/Dark theme switcher, URL tab sync, Key Tester Save guard, Release
+Notes and Help/udev drawers). Destructive/high-risk commands (`0xFF` reboot,
+`0xEE` profile reset, `0xEF` factory recovery, `0xFE` manual calibration,
+`0xFC` DFU flashing) remain intentionally gated until separately authorized.
 
 | Feature ID | Feature                                                    | Research status | Protocol status     | Implementation status                 | Test status                    |
 | ---------- | ---------------------------------------------------------- | --------------- | ------------------- | ------------------------------------- | ------------------------------ |
@@ -27,10 +31,10 @@ updates remain intentionally gated until separately authorized.
 | F-CONN-05  | Disconnect / reconnect handling                            | Documented      | Confirmed           | Implemented (disconnect detection)    | Tested (mock)                  |
 | F-CONN-06  | Command queue, timeout, retry                              | Documented      | Confirmed           | Implemented (serialized + demux)      | Tested (mock)                  |
 | F-CONN-07  | Exit device / close HID                                    | Documented      | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
-| F-DEV-01   | Device identity display (product name, serial)             | Confirmed       | Documented          | Partial (USB identity; 0x1D pending)  | Tested (Linux hardware)        |
-| F-DEV-02   | Firmware version read & update hint                        | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
+| F-DEV-01   | Device identity display (product name, serial)             | Confirmed       | Confirmed           | Implemented (USB + `0x1D` MCU serial) | Tested (mock + Linux hardware) |
+| F-DEV-02   | Firmware version read & update hint                        | Confirmed       | Confirmed           | Implemented (version + `0x74` guide)  | Tested (mock + Linux hardware) |
 | F-DEV-03   | Per-model capability gating                                | Documented      | Not applicable      | Implemented (RT-only scope)           | Not applicable                 |
-| F-DEV-04   | Driver version & changelog drawer                          | Confirmed       | Not applicable      | Not started                           | Not tested                     |
+| F-DEV-04   | Driver version & changelog drawer                          | Confirmed       | Not applicable      | Implemented (Release Notes drawer)    | Verified (browser + build)     |
 | F-DEV-05   | Browser compatibility prompt                               | Documented      | Not applicable      | Implemented (desktop runtime guard)   | Not tested                     |
 | F-KEY-01   | Main layer key remap                                       | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
 | F-KEY-02   | Fn layer key remap                                         | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
@@ -57,7 +61,7 @@ updates remain intentionally gated until separately authorized.
 | F-ADV-04   | Advanced key slot storage layout (48-byte slots)           | Confirmed       | Confirmed           | Implemented (codec + read/write)      | Tested (mock + Linux hardware) |
 | F-ADV-05   | Priority change firmware gate                              | Documented      | Not applicable      | Not applicable (absent on RT)         | Not applicable                 |
 | F-ADV-06   | Game key presets                                           | Documented      | Confirmed           | Implemented (4 clean-room presets)    | Tested (mock)                  |
-| F-ADV-07   | Multi-key selection & editing                              | Documented      | Not applicable      | Implemented (perf + per-key RGB)      | Verified (svelte-check/build)  |
+| F-ADV-07   | Multi-key selection & editing                              | Documented      | Not applicable      | Implemented (drag marquee + presets)  | Tested (Vitest)                |
 | F-HE-01    | Per-key key mode (Normal/RT/RT-Pro)                        | Confirmed       | Confirmed           | Implemented (mode-only + full write)  | Tested (mock + Linux hardware) |
 | F-HE-02    | Normal actuation point                                     | Confirmed       | Confirmed           | Implemented (0.10–3.30 mm)            | Tested (mock + Linux hardware) |
 | F-HE-03    | Normal release point                                       | Confirmed       | Confirmed           | Implemented (0.10–3.30 mm)            | Tested (mock + Linux hardware) |
@@ -119,22 +123,22 @@ updates remain intentionally gated until separately authorized.
 | F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Implemented (selective + pre-backup)  | Tested (mock + Linux hardware) |
 | F-IO-03    | Export encryption & validation                             | Documented      | Documented          | Implemented (open JSON; PID + FW chk) | Tested (mock)                  |
 | F-SYS-01   | Save to flash                                              | Confirmed       | Confirmed           | Implemented (single TX + liveness)    | Tested (mock + idempotent HW)  |
-| F-SYS-02   | Reboot keyboard                                            | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-03   | Reset current profile                                      | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-04   | Factory recovery                                           | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-05   | Enter DFU / firmware update launcher                       | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-06   | Wired UF2 firmware download workflow                       | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-07   | Firmware update status query / NetBar detection            | Documented      | Documented          | Not started                           | Not tested                     |
-| F-SYS-08   | Serial number query                                        | Documented      | Documented          | Not started                           | Not tested                     |
+| F-SYS-02   | Reboot keyboard                                            | Documented      | Documented          | Gated (awaiting `0xFF` consent)       | Not tested                     |
+| F-SYS-03   | Reset current profile                                      | Documented      | Documented          | Gated (awaiting `0xEE` consent)       | Not tested                     |
+| F-SYS-04   | Factory recovery                                           | Documented      | Documented          | Gated (awaiting `0xEF` consent)       | Not tested                     |
+| F-SYS-05   | Enter DFU / firmware update launcher                       | Documented      | Documented          | Gated (manual guide; `0xFC` locked)   | Not tested                     |
+| F-SYS-06   | Wired UF2 firmware download workflow                       | Documented      | Documented          | Manual update guide (no `.uf2` ship)  | Verified (browser + build)     |
+| F-SYS-07   | Firmware update status query / NetBar detection            | Confirmed       | Confirmed           | Implemented (`0x74` Standard/NetBar)  | Tested (mock + Linux hardware) |
+| F-SYS-08   | Serial number query                                        | Confirmed       | Confirmed           | Implemented (`0x1D` 16-byte serial)   | Tested (mock + Linux hardware) |
 | F-SYS-09   | Sleep configuration in Other Settings                      | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
 | F-SYS-10   | FTL / anti-disconnect / power-up auto-calibration switches | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
 | F-SYS-11   | Sleep / init error notices                                 | Documented      | Not applicable      | Not applicable (unreachable on RT)    | Not applicable                 |
 | F-SYS-12   | Key body import in Other Settings                          | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
 | F-APP-01   | Language selection                                         | Documented      | Not applicable      | Implemented (en/ru)                   | Tested (Vitest)                |
-| F-APP-02   | Theme selection                                            | Documented      | Not applicable      | Partial (system color scheme)         | Not tested                     |
-| F-APP-03   | Update log drawer                                          | Confirmed       | Not applicable      | Not started                           | Not tested                     |
-| F-APP-04   | Help/contact/ICP drawer                                    | Confirmed       | Not applicable      | Not started                           | Not tested                     |
-| F-APP-05   | Save/calibration/test guard notices                        | Documented      | Not applicable      | Not started                           | Not tested                     |
+| F-APP-02   | Theme selection                                            | Documented      | Not applicable      | Implemented (System/Light/Dark)       | Tested (Vitest + browser)      |
+| F-APP-03   | Update log drawer                                          | Confirmed       | Not applicable      | Implemented (Release Notes drawer)    | Verified (browser + build)     |
+| F-APP-04   | Help/contact/ICP drawer                                    | Confirmed       | Not applicable      | Implemented (Help, udev, offline cal) | Verified (browser + build)     |
+| F-APP-05   | Save/calibration/test guard notices                        | Documented      | Not applicable      | Implemented (tester/disconnect guard) | Verified (svelte-check/build)  |
 
 ## Known research/protocol gaps (must be closed before or during implementation)
 
@@ -157,10 +161,13 @@ updates remain intentionally gated until separately authorized.
    and whether 979-byte averaged frames are emitted outside calibration.
 5. **DKS trigger-band semantics** — exact firmware meaning of trigger modes
    0/1/2 per band and timing units (`×8` stored values likely 1/8 ms or 1/8 s).
-6. **`0x74` NetBar status payload** — response shape and how `isNetBar`
-   routing selects 0.0.53-netbar vs 0.0.47.
-7. **`0x1D` serial response** — exact response header and whether bytes 4..19
-   are raw ASCII or binary hex-encoded; not sent on hardware.
+6. **`0x74` NetBar status payload (Resolved for Standard)** — confirmed on
+   retail `v0.0.43`: `BE 74 05 00 ED` receives no reply within 200–500 ms
+   (`Standard` edition -> `0.0.47.uf2`). NetBar unit response bytes remain
+   unobserved without NetBar hardware.
+7. **`0x1D` serial response (Resolved in Phase 7)** — confirmed live on
+   `v0.0.43` (0.36 ms): 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC,
+   padded to 1024), decoding to 32-char lowercase hex MCU serial.
 8. **`key_Rgb_public[2]`** — live `1`, purpose unknown (preserved in core model
    as `unknown_public_byte_2`).
 9. **`lightListType` other devices / full effect catalogs** — irrelevant for
@@ -176,5 +183,10 @@ updates remain intentionally gated until separately authorized.
 14. **Long-press/combination key mapping feature (`featureOpenList`)** — no UI
     rendered in 0.2.2; confirm whether upstream plans or older drivers exposed
     it for RT.
-15. **Linux `hidraw` post-close USB re-enumeration** — confirmed on firmware
-    v0.0.43; re-verify on firmware v0.0.47 and on Windows/macOS.
+15. **Linux `hidraw` post-close USB re-enumeration (Resolved in Phase 6/7)** —
+    root cause confirmed on firmware `v0.0.43` (closing `hidraw` within `<50 ms`
+    of I/O or while a 50-frame `0xFD` burst is active cancels EP2 IN URB and
+    triggers a firmware USB reset). Fixed via `80 ms` close settle + `120 ms`
+    idle telemetry drain in `Rainy75RtClient::disconnect` (0 disconnects across
+    back-to-back CLI runs and full hardware suite); re-verify on firmware
+    `v0.0.47` and Windows/macOS in Phase 8.

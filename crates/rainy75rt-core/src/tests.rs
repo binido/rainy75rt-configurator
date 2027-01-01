@@ -10,13 +10,14 @@ use crate::error::{Error, TransportError};
 use crate::keycodes::{is_supported_keycode, supported_keycodes};
 use crate::model::{
     BindMode, ComboKeyConfig, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
-    KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, PerformanceConfig, PerformanceUpdate,
-    RgbColor, SocdQuickPair, SwitchType,
+    FirmwareEdition, KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, PerformanceConfig,
+    PerformanceUpdate, RgbColor, SocdQuickPair, SwitchType,
 };
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_heartbeat_request, encode_profile_switch_request,
-    encode_read_request, encode_save_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
+    encode_profile_switch_request, encode_read_request, encode_save_request, encode_serial_request,
+    encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CONFIG_SWITCH_3, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -36,9 +37,9 @@ use crate::protocol::memory::{
 };
 use crate::protocol::{
     FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
-    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ, OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE,
-    PRODUCT_ID, REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W,
-    TELEMETRY_979_LEN, TELEMETRY_1001_LEN, VENDOR_ID,
+    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_READ, OPCODE_SAVE, OPCODE_SERIAL,
+    OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, SERIAL_FRAME_LEN, SOCD_INDEX_A,
+    SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, TELEMETRY_979_LEN, TELEMETRY_1001_LEN, VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -1698,4 +1699,57 @@ fn disconnect_drains_in_flight_telemetry_before_closing() {
     assert!(!client.is_connected());
     assert!(client.transport().closed);
     assert!(client.transport().reads.is_empty());
+}
+
+/// Hardware serial (`0x1D`) and firmware edition status (`0x74`) decode confirmed wire formats.
+#[test]
+fn hardware_serial_and_firmware_status_queries_match_protocol() {
+    let serial_req = encode_serial_request();
+    assert_eq!(&serial_req[..5], &[0xBE, OPCODE_SERIAL, 0x05, 0x00, 0xED]);
+    let status_req = encode_firmware_status_request();
+    assert_eq!(
+        &status_req[..5],
+        &[0xBE, OPCODE_FW_STATUS, 0x05, 0x00, 0xED]
+    );
+
+    let mut serial_resp = [0u8; REPORT_SIZE];
+    let sample_serial: [u8; 16] = [
+        0xd9, 0x49, 0xd4, 0x44, 0x56, 0x8a, 0xf4, 0xc4, 0x0b, 0x6d, 0x60, 0x3c, 0x9c, 0xfc, 0x7a,
+        0x7d,
+    ];
+    serial_resp[0] = FRAME_START;
+    serial_resp[1] = OPCODE_SERIAL;
+    serial_resp[2..4].copy_from_slice(&(SERIAL_FRAME_LEN as u16).to_le_bytes());
+    serial_resp[4..20].copy_from_slice(&sample_serial);
+    serial_resp[20] = FRAME_END;
+
+    let mut netbar_ack = [0u8; REPORT_SIZE];
+    netbar_ack[..5].copy_from_slice(&[FRAME_START, OPCODE_FW_STATUS, 5, 0, FRAME_END]);
+
+    let transport = MockTransport::new(vec![
+        Ok(Some(serial_resp)),
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[43, 0, 0, 0],
+        ))),
+        Ok(None),
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[43, 0, 0, 0],
+        ))),
+        Ok(Some(netbar_ack)),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let serial = client.read_hardware_serial().unwrap();
+    assert_eq!(serial, "d949d444568af4c40b6d603c9cfc7a7d");
+
+    let std_status = client.read_firmware_status().unwrap();
+    assert_eq!(std_status.edition, FirmwareEdition::Standard);
+    assert_eq!(std_status.recommended_file, "0.0.47.uf2");
+    assert!(std_status.update_available);
+
+    let netbar_status = client.read_firmware_status().unwrap();
+    assert_eq!(netbar_status.edition, FirmwareEdition::NetBar);
+    assert_eq!(netbar_status.recommended_file, "0.0.53-netbar.uf2");
 }

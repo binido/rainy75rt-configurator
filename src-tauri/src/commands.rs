@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use rainy75rt_core::{
     AdvancedKeySlot, BackupRestoreScope, CalibrationConfig, ComboKeyConfig, ConfigBackup,
     DetectedDevice, DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error,
-    GamePresetInfo, ImportOptions, ImportResult, KeyLayer, KeycodeInfo, KeymapConfig,
-    LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig,
+    FirmwareStatusInfo, GamePresetInfo, ImportOptions, ImportResult, KeyLayer, KeycodeInfo,
+    KeymapConfig, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig,
     PerformanceUpdate, ProfileState, Rainy75RtClient, SocdQuickPair, SwitchPresetInfo, SwitchType,
     dynamic_effect_presets, enumerate_devices, fixed_switch_presets, game_presets,
     supported_keycodes,
@@ -182,6 +182,18 @@ pub async fn get_device_info(state: State<'_, AppState>) -> Result<DeviceSummary
     .await
 }
 
+/// Queries firmware edition (`0x74`) and update status from the connected keyboard.
+#[tauri::command]
+pub async fn get_firmware_status(
+    state: State<'_, AppState>,
+) -> Result<FirmwareStatusInfo, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| active.client.read_firmware_status())
+    })
+    .await
+}
+
 /// Reads the full confirmed configuration snapshot from the connected keyboard.
 #[tauri::command]
 pub async fn read_device_config(state: State<'_, AppState>) -> Result<DeviceSnapshot, IpcError> {
@@ -195,9 +207,14 @@ pub async fn read_device_config(state: State<'_, AppState>) -> Result<DeviceSnap
                 .get(usize::from(snapshot.profiles.active_index))
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
+            let hardware_serial = active
+                .summary
+                .as_ref()
+                .and_then(|s| s.hardware_serial.clone());
             active.summary = Some(DeviceSummary {
                 device: active.device.clone(),
                 firmware: snapshot.firmware.clone(),
+                hardware_serial,
                 active_profile_index: snapshot.profiles.active_index,
                 active_profile_name,
             });
@@ -340,9 +357,14 @@ pub async fn import_config(
                 .get(usize::from(result.snapshot.profiles.active_index))
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
+            let hardware_serial = active
+                .summary
+                .as_ref()
+                .and_then(|s| s.hardware_serial.clone());
             active.summary = Some(DeviceSummary {
                 device: active.device.clone(),
                 firmware: result.snapshot.firmware.clone(),
+                hardware_serial,
                 active_profile_index: result.snapshot.profiles.active_index,
                 active_profile_name,
             });
@@ -368,9 +390,14 @@ pub async fn switch_profile(
                 .get(usize::from(snapshot.profiles.active_index))
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
+            let hardware_serial = active
+                .summary
+                .as_ref()
+                .and_then(|s| s.hardware_serial.clone());
             active.summary = Some(DeviceSummary {
                 device: active.device.clone(),
                 firmware: snapshot.firmware.clone(),
+                hardware_serial,
                 active_profile_index: snapshot.profiles.active_index,
                 active_profile_name,
             });

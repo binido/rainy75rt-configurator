@@ -17,10 +17,11 @@ All design decisions are grounded in our clean-room research under
 2. **Confirmed commands only in production code.**
    Only commands and memory regions verified against physical hardware (`0x00`
    heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
-   regions, and `0xC0` profile switch) are implemented in the active protocol
-   layer. Unverified reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration
-   (`0xFE`), and DFU (`0xFC`) opcodes stay documented in
-   `docs/research/protocol/` until explicitly authorized and hardware-verified.
+   regions, `0x1D` MCU serial query, `0x74` firmware edition query, and `0xC0`
+   profile switch) are implemented in the active protocol layer. Unverified
+   reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration (`0xFE`), and DFU
+   (`0xFC`) opcodes stay documented in `docs/research/protocol/` until
+   explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
    The keyboard exposes a single vendor HID interface (`0xFF60:0x61`) that
    supports one in-flight transaction at a time and multiplexes asynchronous
@@ -110,8 +111,9 @@ rainy75rt-configurator/
     zero-padded to 1024 bytes. Rejects `payload.is_empty()` or `payload.len() > 1011`.
   - `encode_save_request() -> [u8; 1024]`:
     Encodes `[0xBE, 0x02, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
-  - `encode_heartbeat_request() -> [u8; 1024]`:
-    Encodes `[0xBE, 0x00, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
+  - `encode_heartbeat_request() -> [u8; 1024]` / `encode_serial_request() -> [u8; 1024]` / `encode_firmware_status_request() -> [u8; 1024]`:
+    Encodes short 5-byte control frames (`0x00`, `0x1D`, `0x74`) zero-padded to
+    1024 bytes.
   - `encode_profile_switch_request(profile_index) -> Result<[u8; 1024], Error>`:
     Encodes `[0xBE, 0xC0, 0x06, 0x00, profile_index, 0xED]` zero-padded to 1024
     bytes (`0..=3`).
@@ -122,6 +124,10 @@ rainy75rt-configurator/
     - `InboundFrame::WriteAck` (confirmed 5-byte `BE 03 05 00 ED`, no CRC)
     - `InboundFrame::SaveAck` (defensive 5-byte `BE 02 05 00 ED` if emitted by
       newer firmware)
+    - `InboundFrame::SerialNumber(String)` (confirmed 21-byte `BE 1D 15 00 <16B> ED`,
+      no CRC, decoded as 32-char lowercase hex)
+    - `InboundFrame::FirmwareStatusAck` (NetBar response to `0x74`; Standard
+      retail firmware stays silent)
     - `InboundFrame::ReadResponse { opcode, address, length, payload }` (for
       opcode `0x04`, or `0x01` if ever returned)
     - `InboundFrame::Telemetry(TelemetryFrame)` (for opcode `0xFD`,
@@ -158,19 +164,24 @@ rainy75rt-configurator/
   commits on silent-ack firmware `v0.0.43`), settles 250 ms, and verifies
   keyboard liveness via a `firmwareVersion` read. Interleaved `0xFD` telemetry
   frames or `0xC0` notifications are parsed and skipped cleanly.
-- **Disconnect detection**:
-  If the transport returns `TransportError::Disconnected`, the client
-  immediately closes the handle, sets `connected = false`, and returns
-  `Error::DeviceDisconnected` so callers transition cleanly to a disconnected
-  state.
+- **Graceful close & disconnect detection**:
+  Normal `disconnect()` (and `Drop`) waits `80 ms` after regular HID I/O or
+  drains active 50-frame `0xFD` heartbeat bursts until `120 ms` idle (capped at
+  `2.5 s`) before closing `hidraw`, eliminating the Linux firmware `v0.0.43`
+  post-close USB reset quirk. If the transport returns
+  `TransportError::Disconnected`, the client closes immediately without waiting,
+  sets `connected = false`, and returns `Error::DeviceDisconnected`.
 
 ### 4. CLI (`crates/rainy75rt-cli`)
 
 Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 
 - `detect [--json]` — discover connected Rainy 75 RT HID interfaces.
-- `info [--path <hid-path>] [--json]` — connect, read USB identity + firmware
-  version + active profile summary, close cleanly.
+- `info [--path <hid-path>] [--json]` — connect, read USB identity + MCU serial
+  (`0x1D`) + firmware version + active profile summary, close cleanly.
+- `serial [--path <hid-path>] [--json]` / `fw-status [--path <hid-path>] [--json]` —
+  query confirmed `0x1D` 16-byte MCU serial and `0x74` Standard/NetBar firmware
+  edition status.
 - `check [--path <hid-path>] [--json]` — verify open, read-only protocol
   handshake (`firmwareVersion` + `currentConfig`), CRC integrity, and round-trip
   latency.
@@ -231,9 +242,9 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - Commands exposed:
   - Read / session / catalogs: `detect_devices`, `connect_device`,
     `disconnect_device`, `get_connection_status`, `get_device_info`,
-    `read_device_config`, `get_supported_keycodes`, `get_dynamic_effects`,
-    `get_game_presets`, `get_switch_presets`, `read_advanced_key_slot`,
-    `start_key_tester`, `stop_key_tester`
+    `get_firmware_status`, `read_device_config`, `get_supported_keycodes`,
+    `get_dynamic_effects`, `get_game_presets`, `get_switch_presets`,
+    `read_advanced_key_slot`, `start_key_tester`, `stop_key_tester`
   - Guarded writes & persistence: `set_key_mapping`, `clear_key_mapping`,
     `update_lighting_global`, `update_per_key_lighting`, `update_performance`,
     `set_socd_override`, `clear_socd_override`, `apply_socd_quick_setup`,
@@ -251,11 +262,19 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   fabricated device data in production mode. When running outside Tauri (e.g.,
   plain Vite preview), displays an explicit runtime notice rather than faking a
   keyboard.
-- Displays and edits:
-  - Detected devices list, connect/disconnect controls, unsaved-changes banner,
-    explicit Save to Flash button, and Export/Restore JSON backup buttons
-  - Device identity & firmware version (with update-available indicator when
-    firmware < 0.0.47)
+- Displays and edits in a sidebar desktop shell (with System/Light/Dark theme
+  switcher, EN/RU locale switcher, URL `?tab=` sync, inline top-bar profile
+  selector, Key Tester Save-to-Flash guard, Release Notes drawer, and Help/udev
+  drawer):
+  - Clean welcome connect screen when disconnected and compact disconnect
+    confirmation guard when unsaved RAM changes exist
+  - System & Firmware panel with USB identity, confirmed `0x1D` MCU serial
+    (copyable), `0x74` Standard/NetBar edition check, manual `.uf2` update
+    guidance, active profile summary, backup/restore shortcuts, and transparent
+    list of safety-gated opcodes
+  - Interactive 81-key ANSI 75% keyboard canvas (`KeyboardGrid`) with
+    click-and-drag rectangular marquee multi-key selection across Performance,
+    Per-Key RGB, and Switch Bodies
   - Interactive 81-key ANSI 75% Keymap editor (Main/Fn layers, `FnFixedKeys`
     lock badges, right-click clear, categorized/searchable keycode picker)
   - Hall-Effect Performance editor (multi-select 81-key grid with N/RT/PRO

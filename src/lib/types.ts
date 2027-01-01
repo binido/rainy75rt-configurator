@@ -307,9 +307,19 @@ export interface TelemetryFrame {
   averaged: boolean;
 }
 
+export type FirmwareEdition = "standard" | "netBar";
+
+export interface FirmwareStatusInfo {
+  current: FirmwareVersion;
+  edition: FirmwareEdition;
+  recommendedFile: string;
+  updateAvailable: boolean;
+}
+
 export interface DeviceSummary {
   device: DetectedDevice;
   firmware: FirmwareVersion;
+  hardwareSerial: string | null;
   activeProfileIndex: number;
   activeProfileName: string;
 }

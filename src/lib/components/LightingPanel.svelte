@@ -188,7 +188,8 @@
           >
             {#each effects as preset (preset.optionId)}
               <option value={preset.optionId}>
-                #{preset.optionId} · {preset.name}
+                #{preset.optionId}
+                {preset.name}
               </option>
             {/each}
           </select>
@@ -343,6 +344,8 @@
       </div>
     </div>
 
+    <p class="mt-1.5 text-xs text-muted-foreground">{m.drag_select_hint()}</p>
+
     <div class="mt-3">
       <KeyboardGrid
         {keys}
@@ -350,6 +353,7 @@
         perKeyRgb={lighting.perKey}
         {selectedIndices}
         onSelect={toggleKeySelection}
+        onSelectMany={(indices) => (selectedIndices = indices)}
       />
     </div>
 

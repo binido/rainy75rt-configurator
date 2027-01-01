@@ -19,10 +19,10 @@ pub use keycodes::{KeycodeCategory, KeycodeInfo, is_supported_keycode, supported
 pub use model::{
     AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DetectedDevice, DeviceSnapshot,
     DeviceSummary, DksAction, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
-    DynamicEffectPreset, FirmwareVersion, GamePresetInfo, KeyEntry, KeyLayer, KeyMode, KeyRgb,
-    KeymapConfig, LedMode, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate,
-    PerformanceConfig, PerformanceUpdate, ProfileSlot, ProfileState, RgbColor, SocdQuickPair,
-    SwitchPresetInfo, SwitchType, TelemetryFrame,
+    DynamicEffectPreset, FirmwareEdition, FirmwareStatusInfo, FirmwareVersion, GamePresetInfo,
+    KeyEntry, KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig,
+    LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileSlot,
+    ProfileState, RgbColor, SocdQuickPair, SwitchPresetInfo, SwitchType, TelemetryFrame,
 };
 pub use protocol::memory::{
     ALLOWED_SLEEP_TIMEOUTS_SECS, FN_FIXED_KEY_INDICES, compute_travel_percent,
@@ -31,10 +31,11 @@ pub use protocol::memory::{
 pub use protocol::{
     BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
     DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TOP_MAX_UM, DKS_TOP_MIN_UM, KEY_COUNT,
-    KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE, LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM,
-    NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM, NORMAL_TRAVEL_MIN_UM, PRODUCT_ID, PROFILE_COUNT,
-    PROFILE_NAME_MAX_CHARS, PROFILE_NAME_SLOT_BYTES, REPORT_SIZE, RT_DEAD_ZONE_MAX_UM,
-    RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM,
-    RT_SENSITIVITY_WARN_UM, USAGE_ID, USAGE_PAGE, VENDOR_ID,
+    KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE, LATEST_NETBAR_FIRMWARE_FILE,
+    LATEST_STANDARD_FIRMWARE_FILE, LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM,
+    NORMAL_TRAVEL_MAX_UM, NORMAL_TRAVEL_MIN_UM, PRODUCT_ID, PROFILE_COUNT, PROFILE_NAME_MAX_CHARS,
+    PROFILE_NAME_SLOT_BYTES, REPORT_SIZE, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM,
+    RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, RT_SENSITIVITY_WARN_UM,
+    USAGE_ID, USAGE_PAGE, VENDOR_ID,
 };
 pub use transport::{HidTransport, HidapiTransport, enumerate_devices};

@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
     BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DeviceSnapshot,
-    DksActionInput, DksKeyConfig, DksTriggerMode, Error, ImportOptions, KEY_COUNT, KEYCODE_EMPTY,
-    KeyLayer, KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
-    Rainy75RtClient, SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID,
-    compute_travel_percent, dynamic_effect_presets, enumerate_devices, fixed_switch_presets,
-    game_presets, supported_keycodes,
+    DksActionInput, DksKeyConfig, DksTriggerMode, Error, FirmwareEdition, ImportOptions, KEY_COUNT,
+    KEYCODE_EMPTY, KeyLayer, KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate,
+    RT_SENSITIVITY_WARN_UM, Rainy75RtClient, SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE,
+    VENDOR_ID, compute_travel_percent, dynamic_effect_presets, enumerate_devices,
+    fixed_switch_presets, game_presets, supported_keycodes,
 };
 use serde::Serialize;
 
@@ -71,7 +71,19 @@ fn build_cli() -> Command {
         )
         .subcommand(
             Command::new("info")
-                .about("Show USB identity, firmware version, and active profile")
+                .about("Show USB identity, MCU serial, firmware version, and active profile")
+                .arg(path_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("serial")
+                .about("Read the 16-byte MCU hardware serial via opcode 0x1D (read-only)")
+                .arg(path_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("fw-status")
+                .about("Query firmware version and 0x74 Standard/NetBar edition status (read-only)")
                 .arg(path_arg.clone())
                 .arg(json_arg.clone()),
         )
@@ -702,6 +714,14 @@ fn main() -> ExitCode {
     let result = match matches.subcommand() {
         Some(("detect", sub)) => cmd_detect(sub.get_flag("json")),
         Some(("info", sub)) => cmd_info(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_flag("json"),
+        ),
+        Some(("serial", sub)) => cmd_serial(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_flag("json"),
+        ),
+        Some(("fw-status", sub)) => cmd_fw_status(
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_flag("json"),
         ),
@@ -1967,6 +1987,10 @@ fn cmd_info(path: Option<&str>, as_json: bool) -> Result<(), Error> {
         summary.device.serial_number.as_deref().unwrap_or("-")
     );
     println!(
+        "MCU Serial:     {}",
+        summary.hardware_serial.as_deref().unwrap_or("-")
+    );
+    println!(
         "Firmware:       {} (packed {}, {})",
         summary.firmware.display,
         summary.firmware.packed,
@@ -1983,6 +2007,50 @@ fn cmd_info(path: Option<&str>, as_json: bool) -> Result<(), Error> {
         "Active Profile: {} ({})",
         summary.active_profile_index + 1,
         summary.active_profile_name
+    );
+    Ok(())
+}
+
+fn cmd_serial(path: Option<&str>, as_json: bool) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(path)?;
+    let serial = client.read_hardware_serial()?;
+    client.disconnect();
+    if as_json {
+        print_json(&serde_json::json!({ "hardwareSerial": serial }));
+        return Ok(());
+    }
+    println!("{serial}");
+    Ok(())
+}
+
+fn cmd_fw_status(path: Option<&str>, as_json: bool) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(path)?;
+    let status = client.read_firmware_status()?;
+    client.disconnect();
+    if as_json {
+        print_json(&status);
+        return Ok(());
+    }
+    let edition = match status.edition {
+        FirmwareEdition::Standard => "Standard",
+        FirmwareEdition::NetBar => "NetBar",
+    };
+    println!(
+        "Firmware:         {} (packed {})",
+        status.current.display, status.current.packed
+    );
+    println!("Edition (0x74):   {edition}");
+    println!("Recommended UF2:  {}", status.recommended_file);
+    println!(
+        "Update status:    {}",
+        if status.update_available {
+            format!(
+                "update available -> v0.0.{}",
+                status.current.latest_known_packed
+            )
+        } else {
+            "up to date".to_owned()
+        }
     );
     Ok(())
 }

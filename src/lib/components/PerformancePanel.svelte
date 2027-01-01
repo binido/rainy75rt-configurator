@@ -232,7 +232,10 @@
       </div>
     </div>
 
-    <p class="mt-2 text-xs text-muted-foreground">{m.perf_hint()}</p>
+    <p class="mt-2 text-xs text-muted-foreground">
+      {m.perf_hint()}
+      {m.drag_select_hint()}
+    </p>
 
     <div class="mt-3">
       <KeyboardGrid
@@ -241,6 +244,7 @@
         {performance}
         {selectedIndices}
         onSelect={toggleKeySelection}
+        onSelectMany={(indices) => (selectedIndices = indices)}
       />
     </div>
 

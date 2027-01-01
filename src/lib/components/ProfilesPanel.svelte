@@ -333,9 +333,9 @@
           <div class="font-mono text-muted-foreground">
             {m.io_import_file_info()}:
             <strong class="text-foreground">{stagedFileName}</strong>
-            · schema v{stagedBackup.schemaVersion} · {stagedBackup.firmwareDisplay}
-            · #{stagedBackup.activeProfileIndex + 1}
-            {stagedBackup.activeProfileName}
+            (schema v{stagedBackup.schemaVersion}, {stagedBackup.firmwareDisplay},
+            #{stagedBackup.activeProfileIndex + 1}
+            {stagedBackup.activeProfileName})
           </div>
 
           {#if firmwareMismatch}

@@ -21,6 +21,7 @@ fn main() {
             commands::disconnect_device,
             commands::get_connection_status,
             commands::get_device_info,
+            commands::get_firmware_status,
             commands::read_device_config,
             commands::set_key_mapping,
             commands::clear_key_mapping,

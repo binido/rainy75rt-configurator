@@ -349,7 +349,19 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
         orig_auto_calib
     );
 
-    // 9. Multi-frame Key Tester streaming (~25 Hz heartbeat burst).
+    // 9. Read-only system queries: 0x1D MCU serial and 0x74 firmware edition status.
+    let mcu_serial = client
+        .read_hardware_serial()
+        .expect("failed to read 0x1D hardware serial");
+    assert_eq!(mcu_serial.len(), 32);
+    assert!(mcu_serial.chars().all(|c| c.is_ascii_hexdigit()));
+
+    let fw_status = client
+        .read_firmware_status()
+        .expect("failed to query 0x74 firmware status");
+    assert_eq!(fw_status.current.packed, orig_snapshot.firmware.packed);
+
+    // 10. Multi-frame Key Tester streaming (~25 Hz heartbeat burst).
     let first_frame = client
         .sample_telemetry()
         .expect("failed to read initial heartbeat telemetry frame");
