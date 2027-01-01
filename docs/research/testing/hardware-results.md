@@ -391,3 +391,23 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
      H=144/V=30/Spd=26, Normal actuation 1.500/0.750 mm vs. 1.600/0.800 mm)
      vary per profile, while `0x8007xxxx` (`top_value`, `bot_value`,
      `key_body`, `firmwareVersion`) remain device-global.
+
+## Phase 5 profile switch, rename, enable & selective export verification (2027-01-01)
+
+1. **Direct `0xC0` / `0x8007xxxx` wire probe (`scratch/phase5-profile-probe.json`)**:
+   - `configSwitch3` (`0x800701F4`, 1 B): toggled `0 -> 1 -> 0`, both returned
+     ack `be 03 05 00 ed`, verified `currentConfig[4]` updated and restored
+     identically (`exact_restore: true`).
+   - `key_configName` slot 2 (`0x800702E8`, 64 B): wrote zero-padded UTF-8
+     `"TestP3"`, ack `be 03 05 00 ed`, read back `"TestP3"`, restored original
+     64 bytes `"默认配置3"` (`exact_restore: true`).
+   - Profile switch `0xC0` (`be c0 06 00 01 ed` then `be c0 06 00 00 ed`):
+     - Device stayed connected on USB with zero disconnect/re-enumeration.
+     - Exact 6-byte ack `be c0 06 00 01 ed` arrived at `219.0 ms` (`nonzero_tail = 0`, no CRC), switching `currentConfig[0]` to `1` and `key_dynamic` to `[85, 144, 255, 30, 26]` (Windows).
+     - Returning via `be c0 06 00 00 ed` echoed `be c0 06 00 00 ed` at `218.9 ms`, restoring `currentConfig[0] = 0` and `key_dynamic = [53, 131, 255, 20, 39]` (Mac, `exact_restore: true`).
+2. **Rust `rainy75rt-core` opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`)**:
+   - Extended to test `set_profile_name(2, "TestP3")`, `set_profile_enabled(2, !orig)`,
+     `switch_profile(alt)` + `switch_profile(orig)`, selective lighting-only
+     `export_backup_sections`, full restore of slot 2 name & enable flag, and
+     heartbeat telemetry in one session alongside all Phase 3 & Phase 4 probes.
+   - Result: **1 passed, 0 failed** in `1.73 s`.

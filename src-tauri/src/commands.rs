@@ -3,9 +3,10 @@ use std::sync::Arc;
 use rainy75rt_core::{
     AdvancedKeySlot, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DetectedDevice,
     DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error, GamePresetInfo,
-    KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig, LightingGlobalUpdate,
-    PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, Rainy75RtClient, SocdQuickPair,
-    dynamic_effect_presets, enumerate_devices, game_presets, supported_keycodes,
+    ImportOptions, ImportResult, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig,
+    LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState,
+    Rainy75RtClient, SocdQuickPair, dynamic_effect_presets, enumerate_devices, game_presets,
+    supported_keycodes,
 };
 use serde::Serialize;
 use tauri::State;
@@ -267,12 +268,27 @@ pub async fn save_to_flash(state: State<'_, AppState>) -> Result<(), IpcError> {
     .await
 }
 
-/// Exports a lossless JSON backup of current keymap and lighting regions.
+/// Exports a lossless JSON backup of all writable configuration sections.
 #[tauri::command]
 pub async fn export_config_backup(state: State<'_, AppState>) -> Result<ConfigBackup, IpcError> {
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         with_connected_session(&session_lock, |active| active.client.export_backup())
+    })
+    .await
+}
+
+/// Exports selected sections into an open schema v2 JSON configuration file.
+#[tauri::command]
+pub async fn export_config_sections(
+    state: State<'_, AppState>,
+    scope: BackupRestoreScope,
+) -> Result<ConfigBackup, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.export_backup_sections(scope)
+        })
     })
     .await
 }
@@ -289,6 +305,103 @@ pub async fn restore_config_backup(
     run_blocking(move || {
         with_connected_session(&session_lock, |active| {
             active.client.restore_backup(&backup, scope, save)
+        })
+    })
+    .await
+}
+
+/// Validates firmware compatibility, captures an automatic pre-import backup, and imports selected sections.
+#[tauri::command]
+pub async fn import_config(
+    state: State<'_, AppState>,
+    backup: ConfigBackup,
+    options: ImportOptions,
+) -> Result<ImportResult, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let result = active.client.import_config(&backup, options)?;
+            let active_profile_name = result
+                .snapshot
+                .profiles
+                .profiles
+                .get(usize::from(result.snapshot.profiles.active_index))
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            active.summary = Some(DeviceSummary {
+                device: active.device.clone(),
+                firmware: result.snapshot.firmware.clone(),
+                active_profile_index: result.snapshot.profiles.active_index,
+                active_profile_name,
+            });
+            Ok(result)
+        })
+    })
+    .await
+}
+
+/// Switches active onboard profile (`0..4`) via opcode `0xC0` and reloads the full config snapshot.
+#[tauri::command]
+pub async fn switch_profile(
+    state: State<'_, AppState>,
+    profile_index: u8,
+) -> Result<DeviceSnapshot, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let snapshot = active.client.switch_profile(profile_index)?;
+            let active_profile_name = snapshot
+                .profiles
+                .profiles
+                .get(usize::from(snapshot.profiles.active_index))
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            active.summary = Some(DeviceSummary {
+                device: active.device.clone(),
+                firmware: snapshot.firmware.clone(),
+                active_profile_index: snapshot.profiles.active_index,
+                active_profile_name,
+            });
+            Ok(snapshot)
+        })
+    })
+    .await
+}
+
+/// Renames one onboard profile slot (`0..4`, max 10 chars) in RAM with readback verification.
+#[tauri::command]
+pub async fn set_profile_name(
+    state: State<'_, AppState>,
+    profile_index: u8,
+    name: String,
+) -> Result<ProfileState, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let profiles = active.client.set_profile_name(profile_index, &name)?;
+            if let Some(summary) = active.summary.as_mut()
+                && summary.active_profile_index == profiles.active_index
+                && let Some(slot) = profiles.profiles.get(usize::from(profiles.active_index))
+            {
+                summary.active_profile_name = slot.name.clone();
+            }
+            Ok(profiles)
+        })
+    })
+    .await
+}
+
+/// Enables or disables onboard profile 3 (`index 2`) or profile 4 (`index 3`) in RAM.
+#[tauri::command]
+pub async fn set_profile_enabled(
+    state: State<'_, AppState>,
+    profile_index: u8,
+    enabled: bool,
+) -> Result<ProfileState, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.set_profile_enabled(profile_index, enabled)
         })
     })
     .await

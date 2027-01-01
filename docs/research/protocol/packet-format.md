@@ -65,7 +65,7 @@ bytes:  BE  03  plLo plHi  addrLE  lenHi lenLo  data[0..a-1]  crcLo  crcHi   ED
   ack frame `BE 03 05 00 ED` zero-padded to 1024 bytes (no CRC). RAM updates
   immediately and is readable back via `0x04`.
 
-### Short control/command frames — Documented (except heartbeat and save)
+### Short control/command frames — Documented (except heartbeat, save, and config switch)
 
 Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 (`reportSize = 1024`).
@@ -78,7 +78,7 @@ Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 | Serial `0x1D`                | `BE 1D 05 00 ED`      | timeout 100 ms                                                                                               |
 | Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                                                                                      |
 | Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                                                                                      |
-| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | timeout 500 ms; `cfg` = 0..3                                                                                 |
+| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | Confirmed on v0.0.43: `cfg` = 0..3; echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect         |
 | Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                                                                                    |
 | Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                                                                                    |
 | Reboot `0xFF`                | `BE FF 05 00 ED`      | —                                                                                                            |
@@ -158,15 +158,19 @@ bytes:  BE  FD  E9   03   payload[994]     crcLo crcHi ED
 - `plen = 979` variant (`D3 03`) is parsed by the app as 6 × 81 raw values
   averaged per key (Documented, not observed).
 
-### Config-change notification (`0xC0`) — Documented
+### Config-change notification / switch ack (`0xC0`) — Confirmed
 
-Input handler for `heartbeatGetType = 0` checks:
+Logical frame length `plen = 6`, no CRC, zero-padded to 1024 bytes:
 
 ```
-t[0] == 0xBE && t[1] == 0xC0 && t[2] == 0x06 && t[3] == 0x00
+offset:  0   1   2   3   4    5
+bytes:  BE  C0  06  00  cfg  ED  (+1018 zero bytes)
 ```
 
-and compares `t[4]` with the UI's selected config index; a mismatch triggers
-data reload. Exact remaining bytes / whether CRC/ED present are unverified
-(notification not triggered during read-only session). For `heartbeatGetType =
-1` devices the handler checks `t[1] === 0xC0` and uses `t[3]` instead.
+- Confirmed on physical Rainy 75 RT (v0.0.43) when switching profiles via host
+  `0xC0`: keyboard echoes `BE C0 06 00 cfg ED` after ~219 ms (`nonzero_tail = 0`)
+  with no USB disconnect, and immediately serves the target profile's
+  `0x8008xxxx` regions on subsequent reads.
+- Input handler for `heartbeatGetType = 0` checks `t[0] == 0xBE && t[1] == 0xC0
+&& t[2] == 0x06 && t[3] == 0x00` and reads `t[4]` as the active profile index.
+  For `heartbeatGetType = 1` devices the handler uses `t[3]` instead.

@@ -2,9 +2,10 @@ use crate::error::Error;
 use crate::model::TelemetryFrame;
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::{
-    FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD, MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE,
-    OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT, OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE,
-    READ_REQUEST_LEN, REPORT_SIZE, SHORT_ACK_LEN, TELEMETRY_1001_LEN,
+    CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD,
+    MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT,
+    OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE,
+    SHORT_ACK_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -85,6 +86,23 @@ pub fn encode_heartbeat_request() -> [u8; REPORT_SIZE] {
     report[3] = 0x00;
     report[4] = FRAME_END;
     report
+}
+
+/// Encodes a confirmed profile switch command (`0xC0`) into a 1024-byte zero-padded report.
+pub fn encode_profile_switch_request(profile_index: u8) -> Result<[u8; REPORT_SIZE], Error> {
+    if usize::from(profile_index) >= PROFILE_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "profile index {profile_index} out of range 0..{PROFILE_COUNT}"
+        )));
+    }
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = OPCODE_CONFIG_CHANGE;
+    report[2] = CONFIG_SWITCH_FRAME_LEN as u8;
+    report[3] = 0x00;
+    report[4] = profile_index;
+    report[5] = FRAME_END;
+    Ok(report)
 }
 
 /// Decodes and validates a 1024-byte inbound HID report.

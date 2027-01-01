@@ -11,9 +11,9 @@ use crate::protocol::{
     DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TIME_TICK_MULTIPLIER, DKS_TOP_MAX_UM,
     DKS_TOP_MIN_UM, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE,
     LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM,
-    NORMAL_TRAVEL_MIN_UM, PROFILE_COUNT, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM,
-    RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, SOCD_INDEX_A,
-    SOCD_INDEX_D,
+    NORMAL_TRAVEL_MIN_UM, PROFILE_COUNT, PROFILE_NAME_MAX_CHARS, PROFILE_NAME_SLOT_BYTES,
+    RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM,
+    RT_SENSITIVITY_MIN_UM, SOCD_INDEX_A, SOCD_INDEX_D,
 };
 
 /// Descriptor for a confirmed memory region on Rainy 75 RT.
@@ -157,6 +157,10 @@ pub const ADDR_RGB_FN_ENABLE: u32 = 0x8008_0B83;
 pub const ADDR_LIGHT_SLEEP_TIME: u32 = 0x8008_0B84;
 pub const ADDR_WIN_LOCK_STATE: u32 = 0x8008_0B88;
 pub const ADDR_TACTILE_LIGHT: u32 = 0x8008_0B8A;
+
+// Onboard profile enable flags overlapping currentConfig[4] and currentConfig[8].
+pub const ADDR_CONFIG_SWITCH_3: u32 = 0x8007_01F4;
+pub const ADDR_CONFIG_SWITCH_4: u32 = 0x8007_01F8;
 
 /// Base address for per-key 48-byte advanced bind slots (combo/DKS).
 pub const BIND_KEY_SETTING_BASE: u32 = 0x8008_0D00;
@@ -309,6 +313,59 @@ pub fn encode_dynamic_effect_option(option_id: u8) -> Result<u8, Error> {
         .ok_or_else(|| {
             Error::InvalidParameter(format!("unsupported lighting effect option {option_id}"))
         })
+}
+
+/// Resolves the 64-byte profile name slot address (`0x80070268 + 64 * profile_index`).
+pub fn profile_name_address(profile_index: u8) -> Result<u32, Error> {
+    if usize::from(profile_index) >= PROFILE_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "profile index {profile_index} out of range 0..{PROFILE_COUNT}"
+        )));
+    }
+    Ok(
+        REGION_KEY_CONFIG_NAME.address
+            + u32::from(profile_index) * (PROFILE_NAME_SLOT_BYTES as u32),
+    )
+}
+
+/// Resolves the 1-byte profile enable flag address for profiles 3 (`index 2`) and 4 (`index 3`).
+pub fn profile_enable_address(profile_index: u8) -> Result<u32, Error> {
+    match profile_index {
+        2 => Ok(ADDR_CONFIG_SWITCH_3),
+        3 => Ok(ADDR_CONFIG_SWITCH_4),
+        0 | 1 => Err(Error::InvalidParameter(format!(
+            "profile #{} is always enabled and cannot be disabled",
+            profile_index + 1
+        ))),
+        _ => Err(Error::InvalidParameter(format!(
+            "profile index {profile_index} out of range 0..{PROFILE_COUNT}"
+        ))),
+    }
+}
+
+/// Validates and encodes a profile name into a 64-byte zero-padded UTF-8 slot.
+pub fn encode_profile_name(name: &str) -> Result<[u8; PROFILE_NAME_SLOT_BYTES], Error> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(Error::InvalidParameter(
+            "profile name cannot be empty".to_owned(),
+        ));
+    }
+    let char_count = trimmed.chars().count();
+    if char_count > PROFILE_NAME_MAX_CHARS {
+        return Err(Error::InvalidParameter(format!(
+            "profile name exceeds {PROFILE_NAME_MAX_CHARS} characters (got {char_count})"
+        )));
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() > PROFILE_NAME_SLOT_BYTES {
+        return Err(Error::InvalidParameter(format!(
+            "profile name UTF-8 encoding exceeds {PROFILE_NAME_SLOT_BYTES} bytes"
+        )));
+    }
+    let mut slot = [0u8; PROFILE_NAME_SLOT_BYTES];
+    slot[..bytes.len()].copy_from_slice(bytes);
+    Ok(slot)
 }
 
 /// Validates brightness against the Rainy 75 RT `0..=40` range.

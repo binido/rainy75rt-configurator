@@ -247,13 +247,13 @@ export interface AdvancedBackupRegions {
 }
 
 export interface BackupRegions {
-  keyMap: number[];
-  keyMapFn: number[];
-  keyRgb: number[];
-  keyRgbMode: number[];
-  keyRgbPublic: number[];
-  keyDynamic: number[];
-  tactileLight: number[];
+  keyMap?: number[];
+  keyMapFn?: number[];
+  keyRgb?: number[];
+  keyRgbMode?: number[];
+  keyRgbPublic?: number[];
+  keyDynamic?: number[];
+  tactileLight?: number[];
   performance?: PerformanceBackupRegions;
   advanced?: AdvancedBackupRegions;
 }
@@ -274,6 +274,17 @@ export interface BackupRestoreScope {
   lighting: boolean;
   performance: boolean;
   advanced: boolean;
+}
+
+export interface ImportOptions {
+  scope: BackupRestoreScope;
+  save: boolean;
+  allowFirmwareMismatch: boolean;
+}
+
+export interface ImportResult {
+  snapshot: DeviceSnapshot;
+  preImportBackup: ConfigBackup;
 }
 
 export interface CalibrationConfig {

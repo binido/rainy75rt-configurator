@@ -232,6 +232,77 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
     assert_eq!(restored.performance, orig_snapshot.performance);
     assert_eq!(restored.lighting, orig_snapshot.lighting);
 
+    // 7. Reversible profile controls: rename slot 2, toggle enable slot 2, and switch 0 <-> 1.
+    let orig_profile_idx = orig_snapshot.profiles.active_index;
+    let orig_slot2_name = orig_snapshot.profiles.profiles[2].name.clone();
+    let orig_slot2_enabled = orig_snapshot.profiles.config3_enabled;
+
+    let profile_probe = (|| -> Result<(), String> {
+        let renamed = client
+            .set_profile_name(2, "TestP3")
+            .map_err(|err| format!("profile rename failed: {err}"))?;
+        if renamed.profiles[2].name != "TestP3" {
+            return Err("profile #3 rename readback mismatch".to_owned());
+        }
+
+        let toggled = client
+            .set_profile_enabled(2, !orig_slot2_enabled)
+            .map_err(|err| format!("profile #3 enable toggle failed: {err}"))?;
+        if toggled.config3_enabled == orig_slot2_enabled {
+            return Err("profile #3 enable toggle readback mismatch".to_owned());
+        }
+
+        let alt_idx = if orig_profile_idx == 0 { 1 } else { 0 };
+        let switched = client
+            .switch_profile(alt_idx)
+            .map_err(|err| format!("profile switch to {alt_idx} failed: {err}"))?;
+        if switched.profiles.active_index != alt_idx {
+            return Err(format!(
+                "expected active profile {alt_idx}, got {}",
+                switched.profiles.active_index
+            ));
+        }
+
+        let lighting_export = client
+            .export_backup_sections(BackupRestoreScope {
+                keymap: false,
+                lighting: true,
+                performance: false,
+                advanced: false,
+            })
+            .map_err(|err| format!("selective export failed: {err}"))?;
+        if lighting_export.available_sections()
+            != (BackupRestoreScope {
+                keymap: false,
+                lighting: true,
+                performance: false,
+                advanced: false,
+            })
+        {
+            return Err("selective export sections mismatch".to_owned());
+        }
+        Ok(())
+    })();
+
+    let switch_back = client.switch_profile(orig_profile_idx);
+    let restore_name = client.set_profile_name(2, &orig_slot2_name);
+    let restore_enable = client.set_profile_enabled(2, orig_slot2_enabled);
+
+    if let Err(err) = profile_probe {
+        panic!(
+            "reversible profile probe failed (switch_back={:?}, name={:?}, enable={:?}): {err}",
+            switch_back.as_ref().map(|s| s.profiles.active_index),
+            restore_name.as_ref().map(|p| &p.profiles[2].name),
+            restore_enable.as_ref().map(|p| p.config3_enabled),
+        );
+    }
+    let final_snap = switch_back.expect("failed to switch back to original profile");
+    assert_eq!(final_snap.profiles.active_index, orig_profile_idx);
+    let final_profiles = restore_enable.expect("failed to restore profile #3 enable flag");
+    let _ = restore_name.expect("failed to restore profile #3 name");
+    assert_eq!(final_profiles.profiles[2].name, orig_slot2_name);
+    assert_eq!(final_profiles.config3_enabled, orig_slot2_enabled);
+
     let telemetry = client
         .sample_telemetry()
         .expect("failed to read heartbeat telemetry frame");

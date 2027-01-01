@@ -7,9 +7,10 @@
 Rainy 75 RT has four profile slots (配置1..配置4). The sidebar/bottom bar
 shows four config items; one is active, and each has an editable name.
 
-**Confidence:** active profile, names, and enable flags were read live
-(**Confirmed**). Switching, naming writes, and enable writes are
-**Documented** from the live bundle; `0xC0` was not sent.
+**Confidence:** active profile, names, enable flags, `key_configName` writes,
+`configSwitch3` writes, `0xC0` profile switching (`BE C0 06 00 cfg ED`, ~219 ms
+echo with no USB disconnect), and `0x8008xxxx` per-profile banking vs.
+`0x8007xxxx` device-global storage are all **Confirmed** on firmware v0.0.43.
 
 ### Regions
 
@@ -75,13 +76,19 @@ Observed `currentConfig` layout (live `[1,0,0,0, 0,0,0,0, 0,0,0,0]`):
 
 ### Per-profile vs. global settings
 
-**Unknown / Inferred.** The protocol exposes no per-profile address bank
-offsets; all read/write addresses appear to target the currently active
-profile context after switching (`changConfig`). The firmware likely swaps
-or indexes internal flash banks, but whether every setting (keymap, advanced
-modes, performance, lighting, names/enables) is stored per profile or some
-are global cannot be established from the web protocol alone. Only names and
-enable flags have explicit separate storage arrays.
+**Confirmed on firmware v0.0.43 (Phases 4–5).** Comparing live reads across
+Profile #1 (`Mac`) and Profile #2 (`Windows`), and toggling active profile via
+`0xC0`, confirmed:
+
+- **`0x8008xxxx` regions are per-profile banked in firmware** (`key_map`,
+  `key_map_fn`, `key_map_cover`, `key_bind_mode`, `bind_key_setting`, all 8
+  Hall-effect performance regions, RGB lighting regions, `auto_calib_enable`,
+  `tactile_light`). Switching via `0xC0` immediately exposes the selected
+  profile's bank at the same `0x8008xxxx` addresses.
+- **`0x8007xxxx` regions are device-global** (`top_value`, `bot_value`,
+  `key_body`, `firmwareVersion`, `currentConfig`, `key_configName`). Only
+  profile names (`0x80070268`, 4 × 64 B) and enable flags (`0x800701F4`,
+  `0x800701F8`) have fixed multi-profile slots.
 
 ## Configuration export / import
 

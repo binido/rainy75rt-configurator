@@ -6,8 +6,8 @@ use std::time::Instant;
 use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
     BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DeviceSnapshot,
-    DksActionInput, DksKeyConfig, DksTriggerMode, Error, KEY_COUNT, KEYCODE_EMPTY, KeyLayer,
-    KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
+    DksActionInput, DksKeyConfig, DksTriggerMode, Error, ImportOptions, KEY_COUNT, KEYCODE_EMPTY,
+    KeyLayer, KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
     Rainy75RtClient, SocdQuickPair, USAGE_ID, USAGE_PAGE, VENDOR_ID, dynamic_effect_presets,
     enumerate_devices, game_presets, supported_keycodes,
 };
@@ -121,7 +121,7 @@ fn build_cli() -> Command {
         )
         .subcommand(
             Command::new("backup")
-                .about("Export a lossless JSON backup (keymap, lighting, performance, advanced)")
+                .about("Export a lossless open JSON backup/export (all or selected sections)")
                 .arg(path_arg.clone())
                 .arg(
                     Arg::new("out")
@@ -129,7 +129,99 @@ fn build_cli() -> Command {
                         .value_name("FILE")
                         .required(true)
                         .help("Output path for the JSON backup file"),
+                )
+                .arg(
+                    Arg::new("sections")
+                        .long("sections")
+                        .value_name("LIST")
+                        .help("Comma-separated sections to export: keymap,lighting,performance,advanced (default: all)"),
                 ),
+        )
+        .subcommand(
+            Command::new("import")
+                .about("Import selected sections from an open JSON config with firmware check and auto pre-backup")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("in")
+                        .long("in")
+                        .value_name("FILE")
+                        .required(true)
+                        .help("Input path of an exported JSON config file"),
+                )
+                .arg(
+                    Arg::new("sections")
+                        .long("sections")
+                        .value_name("LIST")
+                        .help("Comma-separated sections to import (default: all sections in file)"),
+                )
+                .arg(
+                    Arg::new("allow-firmware-mismatch")
+                        .long("allow-firmware-mismatch")
+                        .action(ArgAction::SetTrue)
+                        .help("Proceed even if the file firmware version differs from the keyboard"),
+                )
+                .arg(
+                    Arg::new("pre-backup")
+                        .long("pre-backup")
+                        .value_name("FILE")
+                        .help("Optional file path to save the automatic pre-import backup"),
+                )
+                .arg(save_arg.clone()),
+        )
+        .subcommand(
+            Command::new("switch-profile")
+                .about("Switch active onboard profile (1..4) via opcode 0xC0")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("profile")
+                        .long("profile")
+                        .value_parser(value_parser!(u8).range(1..=4))
+                        .required(true)
+                        .help("Target profile number (1..4)"),
+                )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("rename-profile")
+                .about("Rename an onboard profile slot (1..4, max 10 characters)")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("profile")
+                        .long("profile")
+                        .value_parser(value_parser!(u8).range(1..=4))
+                        .required(true)
+                        .help("Profile number (1..4)"),
+                )
+                .arg(
+                    Arg::new("name")
+                        .long("name")
+                        .value_name("NAME")
+                        .required(true)
+                        .help("New profile name (1..10 characters)"),
+                )
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-profile-enabled")
+                .about("Enable or disable onboard profile 3 or 4")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("profile")
+                        .long("profile")
+                        .value_parser(value_parser!(u8).range(3..=4))
+                        .required(true)
+                        .help("Profile number (3 or 4)"),
+                )
+                .arg(
+                    Arg::new("enabled")
+                        .long("enabled")
+                        .value_parser(["on", "off"])
+                        .required(true)
+                        .help("Enable (on) or disable (off)"),
+                )
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
         )
         .subcommand(
             Command::new("restore")
@@ -584,6 +676,34 @@ fn main() -> ExitCode {
         Some(("backup", sub)) => cmd_backup(
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_one::<String>("out").expect("required"),
+            sub.get_one::<String>("sections").map(String::as_str),
+        ),
+        Some(("import", sub)) => cmd_import(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("in").expect("required"),
+            sub.get_one::<String>("sections").map(String::as_str),
+            sub.get_flag("allow-firmware-mismatch"),
+            sub.get_one::<String>("pre-backup").map(String::as_str),
+            sub.get_flag("save"),
+        ),
+        Some(("switch-profile", sub)) => cmd_switch_profile(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("profile").expect("required") - 1,
+            sub.get_flag("json"),
+        ),
+        Some(("rename-profile", sub)) => cmd_rename_profile(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("profile").expect("required") - 1,
+            sub.get_one::<String>("name").expect("required"),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-profile-enabled", sub)) => cmd_set_profile_enabled(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("profile").expect("required") - 1,
+            sub.get_one::<String>("enabled").map(String::as_str) == Some("on"),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
         ),
         Some(("restore", sub)) => cmd_restore(
             sub.get_one::<String>("path").map(String::as_str),
@@ -878,16 +998,178 @@ fn write_backup_file(path: &str, backup: &ConfigBackup) -> Result<(), Error> {
         .map_err(|err| Error::Transport(format!("failed to write backup '{path}': {err}")))
 }
 
-fn cmd_backup(hid_path: Option<&str>, out_path: &str) -> Result<(), Error> {
+fn parse_sections_spec(spec: &str) -> Result<BackupRestoreScope, Error> {
+    let mut scope = BackupRestoreScope {
+        keymap: false,
+        lighting: false,
+        performance: false,
+        advanced: false,
+    };
+    for part in spec.split(',') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "" => continue,
+            "keymap" => scope.keymap = true,
+            "lighting" => scope.lighting = true,
+            "performance" => scope.performance = true,
+            "advanced" => scope.advanced = true,
+            other => {
+                return Err(Error::InvalidParameter(format!(
+                    "unknown section '{other}' (expected keymap, lighting, performance, or advanced)"
+                )));
+            }
+        }
+    }
+    if scope.is_empty() {
+        return Err(Error::InvalidParameter(
+            "specify at least one section in --sections".to_owned(),
+        ));
+    }
+    Ok(scope)
+}
+
+fn cmd_backup(hid_path: Option<&str>, out_path: &str, sections: Option<&str>) -> Result<(), Error> {
+    let scope = match sections {
+        Some(spec) => parse_sections_spec(spec)?,
+        None => BackupRestoreScope::default(),
+    };
     let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
-    let backup = client.export_backup()?;
+    let backup = client.export_backup_sections(scope)?;
     client.disconnect();
     write_backup_file(out_path, &backup)?;
     println!(
-        "Backup saved to {out_path} (firmware {}, profile #{} '{}').",
+        "Backup saved to {out_path} (schema v{}, firmware {}, profile #{} '{}', sections: keymap={}, lighting={}, performance={}, advanced={}).",
+        backup.schema_version,
         backup.firmware_display,
         backup.active_profile_index + 1,
-        backup.active_profile_name
+        backup.active_profile_name,
+        scope.keymap,
+        scope.lighting,
+        scope.performance,
+        scope.advanced
+    );
+    Ok(())
+}
+
+fn cmd_import(
+    hid_path: Option<&str>,
+    in_path: &str,
+    sections: Option<&str>,
+    allow_firmware_mismatch: bool,
+    pre_backup_path: Option<&str>,
+    save: bool,
+) -> Result<(), Error> {
+    let content = fs::read_to_string(in_path)
+        .map_err(|err| Error::InvalidParameter(format!("failed to read '{in_path}': {err}")))?;
+    let backup: ConfigBackup = serde_json::from_str(&content)
+        .map_err(|err| Error::InvalidParameter(format!("invalid backup JSON: {err}")))?;
+    backup.validate()?;
+
+    let scope = match sections {
+        Some(spec) => parse_sections_spec(spec)?,
+        None => backup.available_sections(),
+    };
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let result = client.import_config(
+        &backup,
+        ImportOptions {
+            scope,
+            save,
+            allow_firmware_mismatch,
+        },
+    )?;
+    client.disconnect();
+
+    if let Some(out) = pre_backup_path {
+        write_backup_file(out, &result.pre_import_backup)?;
+    }
+
+    println!(
+        "Imported config from {in_path} (keymap={}, lighting={}, performance={}, advanced={}, saved_to_flash={save}).",
+        scope.keymap, scope.lighting, scope.performance, scope.advanced
+    );
+    Ok(())
+}
+
+fn cmd_switch_profile(
+    hid_path: Option<&str>,
+    profile_index: u8,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let snapshot = client.switch_profile(profile_index)?;
+    client.disconnect();
+
+    if as_json {
+        print_json(&snapshot);
+        return Ok(());
+    }
+
+    let name = snapshot
+        .profiles
+        .profiles
+        .get(usize::from(snapshot.profiles.active_index))
+        .map(|slot| slot.name.as_str())
+        .unwrap_or("-");
+    println!(
+        "Switched active profile to #{} '{name}'.",
+        snapshot.profiles.active_index + 1
+    );
+    Ok(())
+}
+
+fn cmd_rename_profile(
+    hid_path: Option<&str>,
+    profile_index: u8,
+    name: &str,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let profiles = client.set_profile_name(profile_index, name)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&profiles);
+        return Ok(());
+    }
+
+    println!(
+        "Renamed profile #{} -> '{}' [{}].",
+        profile_index + 1,
+        profiles.profiles[usize::from(profile_index)].name,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_set_profile_enabled(
+    hid_path: Option<&str>,
+    profile_index: u8,
+    enabled: bool,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let profiles = client.set_profile_enabled(profile_index, enabled)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&profiles);
+        return Ok(());
+    }
+
+    println!(
+        "Profile #{} is now {} [{}].",
+        profile_index + 1,
+        if enabled { "enabled" } else { "disabled" },
+        if save { "saved to flash" } else { "RAM only" }
     );
     Ok(())
 }

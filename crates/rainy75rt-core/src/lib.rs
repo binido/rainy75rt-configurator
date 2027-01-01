@@ -11,7 +11,7 @@ mod tests;
 
 pub use backup::{
     AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
-    BackupRestoreScope, ConfigBackup, PerformanceBackupRegions,
+    BackupRestoreScope, ConfigBackup, ImportOptions, ImportResult, PerformanceBackupRegions,
 };
 pub use client::{ClientConfig, Rainy75RtClient};
 pub use error::{Error, TransportError};
@@ -32,8 +32,8 @@ pub use protocol::{
     DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TOP_MAX_UM, DKS_TOP_MIN_UM, KEY_COUNT,
     KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE, LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM,
     NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM, NORMAL_TRAVEL_MIN_UM, PRODUCT_ID, PROFILE_COUNT,
-    REPORT_SIZE, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM,
-    RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, RT_SENSITIVITY_WARN_UM, USAGE_ID, USAGE_PAGE,
-    VENDOR_ID,
+    PROFILE_NAME_MAX_CHARS, PROFILE_NAME_SLOT_BYTES, REPORT_SIZE, RT_DEAD_ZONE_MAX_UM,
+    RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM,
+    RT_SENSITIVITY_WARN_UM, USAGE_ID, USAGE_PAGE, VENDOR_ID,
 };
 pub use transport::{HidTransport, HidapiTransport, enumerate_devices};

@@ -5,16 +5,17 @@ Research status: `Confirmed`, `Documented`, `Inferred`, or `Unknown` (see
 protocol is involved, `Not applicable` for pure UI/static features, or
 `Documented (absent)` for features confirmed not to exist for this model.
 
-Implementation and test columns reflect the verified state after Phase 4 on
+Implementation and test columns reflect the verified state after Phase 5 on
 Linux (HID transport, protocol codec, confirmed `0x03` RAM writes with readback
-verification, confirmed `0x02` Save to flash, open schema v2 JSON backup and
-restore, Main/Fn keymap editing, global + per-key RGB editing, full 8-region
-Hall-effect performance editing with clean-room game presets, SOCD overrides
-and quick setup, and Combo/DKS 48-byte slot editing across `rainy75rt-core`,
-`rainy75rt-cli`, `src-tauri`, and the Svelte 5 UI). Profile switching (`0xC0`),
-profile renaming, continuous Key Tester streaming, switch body/calibration
-writes, resets, and firmware updates remain intentionally unimplemented until
-Phases 5–7.
+verification, confirmed `0x02` Save to flash, confirmed `0xC0` profile
+switching with unsaved-change guard, profile renaming and profile 3/4 toggles,
+selective open schema v2 JSON export and firmware-validated import with
+automatic pre-import backup, Main/Fn keymap editing, global + per-key RGB
+editing, full 8-region Hall-effect performance editing with clean-room game
+presets, SOCD overrides and quick setup, and Combo/DKS 48-byte slot editing
+across `rainy75rt-core`, `rainy75rt-cli`, `src-tauri`, and the Svelte 5 UI).
+Continuous Key Tester streaming, switch body/calibration writes, resets, and
+firmware updates remain intentionally unimplemented until Phases 6–7.
 
 | Feature ID | Feature                                                    | Research status | Protocol status     | Implementation status                 | Test status                    |
 | ---------- | ---------------------------------------------------------- | --------------- | ------------------- | ------------------------------------- | ------------------------------ |
@@ -107,15 +108,15 @@ Phases 5–7.
 | F-RGB-17   | LOGO / border / matrix lighting                            | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
 | F-RGB-18   | Lighting write/readback                                    | Confirmed       | Confirmed           | Implemented (mandatory readback)      | Tested (mock + Linux hardware) |
 | F-RGB-19   | Lighting tab navigation                                    | Documented      | Not applicable      | Implemented                           | Verified (svelte-check/build)  |
-| F-PRF-01   | Four onboard profiles UI                                   | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
+| F-PRF-01   | Four onboard profiles UI                                   | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
 | F-PRF-02   | Active profile readback                                    | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
-| F-PRF-03   | Profile 3/4 enable switches                                | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-PRF-04   | Profile name editing                                       | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-PRF-05   | Profile switch & notification                              | Documented      | Documented          | Notify frame decode only              | Tested (mock)                  |
-| F-PRF-06   | Unsaved-change confirmation                                | Documented      | Not applicable      | Partial (unsaved banner + indicator)  | Verified (svelte-check/build)  |
-| F-IO-01    | Config export                                              | Confirmed       | Confirmed           | Implemented (schema v2 open JSON)     | Tested (mock + Linux hardware) |
-| F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Implemented (v1/v2 selective restore) | Tested (mock + Linux hardware) |
-| F-IO-03    | Export encryption & validation                             | Documented      | Documented          | Partial (PID/schema validation; open) | Tested (mock)                  |
+| F-PRF-03   | Profile 3/4 enable switches                                | Confirmed       | Confirmed           | Implemented (active-profile guard)    | Tested (mock + Linux hardware) |
+| F-PRF-04   | Profile name editing                                       | Confirmed       | Confirmed           | Implemented (UTF-8, max 10 chars)     | Tested (mock + Linux hardware) |
+| F-PRF-05   | Profile switch & notification                              | Confirmed       | Confirmed           | Implemented (`0xC0` + auto reload)    | Tested (mock + Linux hardware) |
+| F-PRF-06   | Unsaved-change confirmation                                | Documented      | Not applicable      | Implemented (save/discard prompt)     | Verified (svelte-check/build)  |
+| F-IO-01    | Config export                                              | Confirmed       | Confirmed           | Implemented (selective schema v2)     | Tested (mock + Linux hardware) |
+| F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Implemented (selective + pre-backup)  | Tested (mock + Linux hardware) |
+| F-IO-03    | Export encryption & validation                             | Documented      | Documented          | Implemented (open JSON; PID + FW chk) | Tested (mock)                  |
 | F-SYS-01   | Save to flash                                              | Confirmed       | Confirmed           | Implemented (single TX + liveness)    | Tested (mock + idempotent HW)  |
 | F-SYS-02   | Reboot keyboard                                            | Documented      | Documented          | Not started                           | Not tested                     |
 | F-SYS-03   | Reset current profile                                      | Documented      | Documented          | Not started                           | Not tested                     |
@@ -145,13 +146,12 @@ Phases 5–7.
    with 0 diffs, but cold power-cycle persistence of a mutated save (and
    whether auto-calibration/import require explicit Save) has not been
    physically power-cycled yet.
-3. **Profile banking (Partially resolved in Phase 4)** — live reads across
-   Profile #1 (`Mac`) and Profile #2 (`Windows`) confirmed that `0x8008xxxx`
-   regions (`key_map_fn`, `key_dynamic`, Hall-effect performance regions) are
-   banked per active profile in firmware while `0x8007xxxx` (`top_value`,
-   `bot_value`, `key_body`, `firmwareVersion`, `currentConfig`,
-   `key_configName`) remain device-global. `currentConfig` bytes 1–3/5–7/9–11
-   and `0xC0` switch timing remain to be verified in Phase 5.
+3. **Profile banking (Resolved in Phases 4–5)** — confirmed via live `0xC0`
+   switching (`BE C0 06 00 cfg ED`, ~219 ms echo, no USB disconnect):
+   `0x8008xxxx` regions are per-profile banked in firmware while `0x8007xxxx`
+   (`top_value`, `bot_value`, `key_body`, `firmwareVersion`, `currentConfig`,
+   `key_configName`) remain device-global. Only `currentConfig` reserved bytes
+   1–3/5–7/9–11 (all zero on live unit) remain unidentified.
 4. **Calibration stream** — exact `0xFE` start/stop response/stream duration
    and whether 979-byte averaged frames are emitted outside calibration.
 5. **DKS trigger-band semantics** — exact firmware meaning of trigger modes

@@ -17,11 +17,16 @@
   } from "@lucide/svelte";
   import { m } from "./paraglide/messages.js";
   import { getLocale, setLocale } from "./paraglide/runtime.js";
-  import { downloadBackupJson, readBackupFile } from "$lib/backupFile.js";
+  import {
+    detectBackupSections,
+    downloadBackupJson,
+    readBackupFile,
+  } from "$lib/backupFile.js";
   import AdvancedKeysPanel from "$lib/components/AdvancedKeysPanel.svelte";
   import KeymapPanel from "$lib/components/KeymapPanel.svelte";
   import LightingPanel from "$lib/components/LightingPanel.svelte";
   import PerformancePanel from "$lib/components/PerformancePanel.svelte";
+  import ProfilesPanel from "$lib/components/ProfilesPanel.svelte";
   import {
     applyGamePreset,
     applySocdQuickSetup,
@@ -33,11 +38,13 @@
     detectDevices,
     disconnectDevice,
     exportConfigBackup,
+    exportConfigSections,
     getConnectionStatus,
     getDeviceInfo,
     getDynamicEffects,
     getGamePresets,
     getSupportedKeycodes,
+    importConfig,
     isDesktopRuntime,
     normalizeIpcError,
     readAdvancedKeySlot,
@@ -47,7 +54,10 @@
     setComboKey,
     setDksKey,
     setKeyMapping,
+    setProfileEnabled,
+    setProfileName,
     setSocdOverride,
+    switchProfile,
     updateLightingGlobal,
     updatePerKeyLighting,
     updatePerformance,
@@ -67,13 +77,16 @@
   } from "$lib/format.js";
   import type {
     AdvancedKeySlot,
+    BackupRestoreScope,
     ComboKeyConfig,
+    ConfigBackup,
     ConnectionStatus,
     DetectedDevice,
     DeviceSnapshot,
     DksKeyConfig,
     DynamicEffectPreset,
     GamePresetInfo,
+    ImportOptions,
     IpcError,
     KeyLayer,
     KeycodeInfo,
@@ -102,8 +115,9 @@
   });
   let snapshot = $state<DeviceSnapshot | null>(null);
   let loadedSlot = $state<AdvancedKeySlot | null>(null);
+  let preImportBackup = $state<ConfigBackup | null>(null);
   let activeTab = $state<
-    "overview" | "keymap" | "performance" | "advanced" | "lighting"
+    "overview" | "keymap" | "performance" | "advanced" | "lighting" | "profiles"
   >("overview");
   let hasUnsavedChanges = $state(false);
   let notice = $state<string | null>(null);
@@ -260,14 +274,102 @@
 
     await runAction(async () => {
       const backup = await readBackupFile(file);
+      const scope = detectBackupSections(backup);
+      snapshot = await restoreConfigBackup(backup, scope, false);
+      loadedSlot = null;
+      hasUnsavedChanges = true;
+      notice = m.status_backup_restored();
+    });
+  }
+
+  async function handleSwitchProfile(profileIndex: number, saveFirst: boolean) {
+    await runAction(async () => {
+      if (saveFirst) {
+        await saveToFlash();
+      }
+      const next = await switchProfile(profileIndex);
+      snapshot = next;
+      loadedSlot = null;
+      hasUnsavedChanges = false;
+      if (status.summary) {
+        const activeName =
+          next.profiles.profiles[next.profiles.activeIndex]?.name ?? "";
+        status = {
+          ...status,
+          summary: {
+            ...status.summary,
+            activeProfileIndex: next.profiles.activeIndex,
+            activeProfileName: activeName,
+          },
+        };
+      }
+      notice = m.status_profile_switched();
+    });
+  }
+
+  async function handleRenameProfile(profileIndex: number, name: string) {
+    await runAction(async () => {
+      const updated = await setProfileName(profileIndex, name);
+      if (snapshot) {
+        snapshot = { ...snapshot, profiles: updated };
+      }
+      if (
+        status.summary &&
+        status.summary.activeProfileIndex === profileIndex
+      ) {
+        status = {
+          ...status,
+          summary: { ...status.summary, activeProfileName: name },
+        };
+      }
+      hasUnsavedChanges = true;
+      notice = m.status_profile_updated();
+    });
+  }
+
+  async function handleToggleProfileEnabled(
+    profileIndex: number,
+    enabled: boolean,
+  ) {
+    await runAction(async () => {
+      const updated = await setProfileEnabled(profileIndex, enabled);
+      if (snapshot) {
+        snapshot = { ...snapshot, profiles: updated };
+      }
+      hasUnsavedChanges = true;
+      notice = m.status_profile_updated();
+    });
+  }
+
+  async function handleExportSections(scope: BackupRestoreScope) {
+    await runAction(async () => {
+      const backup = await exportConfigSections(scope);
+      downloadBackupJson(backup, "rainy75rt-export");
+      notice = m.status_backup_exported();
+    });
+  }
+
+  async function handleImportConfig(
+    backup: ConfigBackup,
+    options: ImportOptions,
+  ) {
+    await runAction(async () => {
+      const result = await importConfig(backup, options);
+      snapshot = result.snapshot;
+      preImportBackup = result.preImportBackup;
+      loadedSlot = null;
+      hasUnsavedChanges = !options.save;
+      notice = m.status_config_imported();
+    });
+  }
+
+  async function handleUndoImport() {
+    if (!preImportBackup) return;
+    const backup = preImportBackup;
+    await runAction(async () => {
       snapshot = await restoreConfigBackup(
         backup,
-        {
-          keymap: true,
-          lighting: true,
-          performance: Boolean(backup.regions.performance),
-          advanced: Boolean(backup.regions.advanced),
-        },
+        detectBackupSections(backup),
         false,
       );
       loadedSlot = null;
@@ -756,6 +858,17 @@
         >
           {m.tab_lighting()}
         </button>
+        <button
+          type="button"
+          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
+            activeTab === "profiles"
+              ? "bg-primary text-primary-foreground"
+              : "border border-border bg-card hover:bg-accent"
+          }`}
+          onclick={() => (activeTab = "profiles")}
+        >
+          {m.tab_profiles()}
+        </button>
       </nav>
 
       {#if activeTab === "keymap"}
@@ -798,6 +911,20 @@
           {busy}
           onUpdateGlobal={handleUpdateLightingGlobal}
           onUpdatePerKey={handleUpdatePerKeyLighting}
+        />
+      {:else if activeTab === "profiles"}
+        <ProfilesPanel
+          profiles={snapshot.profiles}
+          firmware={snapshot.firmware}
+          {hasUnsavedChanges}
+          {preImportBackup}
+          {busy}
+          onSwitchProfile={handleSwitchProfile}
+          onRenameProfile={handleRenameProfile}
+          onToggleProfileEnabled={handleToggleProfileEnabled}
+          onExportSections={handleExportSections}
+          onImportConfig={handleImportConfig}
+          onUndoImport={handleUndoImport}
         />
       {:else}
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">

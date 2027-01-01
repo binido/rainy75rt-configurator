@@ -17,8 +17,8 @@ All design decisions are grounded in our clean-room research under
 2. **Confirmed commands only in production code.**
    Only commands and memory regions verified against physical hardware (`0x00`
    heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
-   regions) are implemented in the active protocol layer. Unverified profile
-   switch (`0xC0`), reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration
+   regions, and `0xC0` profile switch) are implemented in the active protocol
+   layer. Unverified reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration
    (`0xFE`), and DFU (`0xFC`) opcodes stay documented in
    `docs/research/protocol/` until explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
@@ -112,6 +112,9 @@ rainy75rt-configurator/
     Encodes `[0xBE, 0x02, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
   - `encode_heartbeat_request() -> [u8; 1024]`:
     Encodes `[0xBE, 0x00, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
+  - `encode_profile_switch_request(profile_index) -> Result<[u8; 1024], Error>`:
+    Encodes `[0xBE, 0xC0, 0x06, 0x00, profile_index, 0xED]` zero-padded to 1024
+    bytes (`0..=3`).
   - `decode_input_report(report: &[u8]) -> Result<InboundFrame, Error>`:
     Validates `report[0] == 0xBE`, `plen` bounds (`<= 1024`),
     `report[plen - 1] == 0xED`, and CRC-16/MODBUS on payload-bearing frames.
@@ -180,9 +183,15 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - `keycodes [--json]` / `effects [--json]` / `presets [--json]` — offline
   Rainy 75 RT supported keycode, dynamic lighting, and clean-room game preset
   catalogs.
-- `backup --out <file>` / `restore --in <file> [--keymap-only|--lighting-only|--performance-only|--advanced-only] [--save]` —
-  lossless schema v2 JSON backup (backward-compatible with v1) and selective
-  restore across keymap, lighting, Hall-effect performance, and advanced keys.
+- `backup --out <file> [--sections keymap,lighting,performance,advanced]` /
+  `restore --in <file> [...]` /
+  `import --in <file> [--sections ...] [--allow-firmware-mismatch] [--pre-backup <file>] [--save]` —
+  lossless schema v2 open JSON backup/export (backward-compatible with v1) and
+  firmware-checked selective import with automatic pre-import backup.
+- `switch-profile --profile <1..4>` / `rename-profile --profile <1..4> --name <name>` /
+  `set-profile-enabled --profile <3|4> --enabled <on|off>` — onboard profile
+  switching (`0xC0`), renaming (max 10 chars, 64-byte UTF-8), and profile 3/4
+  enable toggles.
 - `set-key --layer <main|fn> --index <0..80> (--code <n>|--clear) [--backup <file>] [--save]` —
   guarded single-key remap or clear (enforces `FnFixedKeys` and RT keycode
   allow-list) with mandatory readback verification.
@@ -223,8 +232,10 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     `update_lighting_global`, `update_per_key_lighting`, `update_performance`,
     `set_socd_override`, `clear_socd_override`, `apply_socd_quick_setup`,
     `clear_all_socd_overrides`, `set_combo_key`, `set_dks_key`,
-    `clear_advanced_key`, `apply_game_preset`, `save_to_flash`,
-    `export_config_backup`, `restore_config_backup`
+    `clear_advanced_key`, `apply_game_preset`, `switch_profile`,
+    `set_profile_name`, `set_profile_enabled`, `save_to_flash`,
+    `export_config_backup`, `export_config_sections`, `restore_config_backup`,
+    `import_config`
 
 ### 6. Frontend (`src/`)
 
@@ -251,18 +262,18 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     `>10` confirmation warning, speed, Caps/Fn/WinLock/tactile indicators,
     sleep timeout, and multi-select per-key static/dynamic RGB grid with fast
     selection sets)
-  - Read-only overview for upcoming phases: Profiles, Switch bodies &
-    Calibration bounds
+  - Profiles & Config I/O manager (switch enabled profiles with Save/Discard
+    unsaved-changes confirmation, inline 10-char profile rename, profile 3/4
+    enable toggles, selective open JSON export, and firmware-checked selective
+    import with automatic pre-import backup and one-click Undo)
+  - Read-only overview for upcoming phases: Switch bodies & Calibration bounds
   - Clear, localized error banners with actionable troubleshooting hints.
 
-## Future Write Architecture (Phase 5+)
+## Future Write Architecture (Phase 6+)
 
-1. Phase 5 adds `0xC0` profile switching (building on the confirmed
-   `0x8008xxxx` per-profile firmware banking), profile renaming (64-byte UTF-8
-   slots), and profile 3/4 enable toggles.
-2. Phase 6 adds continuous ~25 Hz Key Tester live travel depth streaming, fixed
+1. Phase 6 adds continuous ~25 Hz Key Tester live travel depth streaming, fixed
    switch-body selection, and gated manual/auto calibration controls.
-3. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
+2. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
    `0xFE` calibration write, `0xFC` DFU) remain explicitly gated behind future
    hardware verification and double-confirmation dialogs. Active firmware
    flashing remains out of scope for initial releases.

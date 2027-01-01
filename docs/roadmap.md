@@ -180,7 +180,7 @@ hardware.
 
 ---
 
-## Phase 5 — Profiles, Configuration Backup & Export/Import
+## Phase 5 — Profiles, Configuration Backup & Export/Import (Complete on Linux)
 
 **Priority:** P1 | **Dependencies:** Phase 3 (Phase 4 for full export coverage)
 
@@ -188,24 +188,27 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ### Tasks
 
-- [ ] Verify `0xC0` profile switch command, unsolicited `0xC0` notification, and per-profile vs global flash banking on hardware (requires user approval) — `F-PRF-05`
-- [ ] Implement profile switching with unsaved-changes guard and automatic reload — `F-PRF-01`, `F-PRF-05`, `F-PRF-06`
-- [ ] Implement profile renaming (64-byte UTF-8 slots, max 10 chars) and profile 3/4 enable toggles (`0x800701F4`, `0x800701F8`) — `F-PRF-03`, `F-PRF-04`
-- [ ] Implement open, unencrypted, versioned JSON configuration export/import (selective sections: keymaps, advanced keys, performance, lighting; PID and firmware validation; automatic backup before import) — `F-IO-01`, `F-IO-02`, `F-IO-03`
+- [x] Verify `0xC0` profile switch command (`BE C0 06 00 cfg ED`, ~219 ms echo, no USB disconnect), `key_configName` 64-byte slot writes, `configSwitch3` toggle, and per-profile (`0x8008xxxx`) vs. device-global (`0x8007xxxx`) banking on hardware — `F-PRF-05`
+- [x] Implement profile switching with unsaved-changes guard (Save & switch / Discard & switch) and automatic full reload — `F-PRF-01`, `F-PRF-05`, `F-PRF-06`
+- [x] Implement profile renaming (64-byte UTF-8 slots, max 10 chars) and profile 3/4 enable toggles (`0x800701F4`, `0x800701F8`) with active-profile guard — `F-PRF-03`, `F-PRF-04`
+- [x] Implement open, unencrypted, versioned schema v2 JSON configuration selective export/import (keymap, lighting, performance, advanced; PID and firmware validation with explicit override; automatic pre-import backup with one-click Undo) — `F-IO-01`, `F-IO-02`, `F-IO-03`
 
-### Technical Risks
+### Technical Risks & Clean-Room Notes
 
 - Vendor `.json` exports use AES encryption with a proprietary hardcoded
-  passphrase (redacted per clean-room policy). We ship an open JSON format by
-  default and document why legacy encrypted vendor files cannot be decrypted
-  without user-provided credentials.
-- Unconfirmed per-profile vs global region banking could affect multi-profile
-  backup completeness until verified on hardware.
+  passphrase (redacted per clean-room policy). We ship an open, unencrypted
+  schema v2 JSON format (backward-compatible with schema v1) with full PID and
+  firmware validation instead.
+
+### Hardware Verification
+
+- Direct probe (`scratch/phase5-profile-probe.json`) and opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`, `1.73 s`) verified profile #3 rename, profile #3 enable toggle, live `0xC0` switch `0 <-> 1`, selective lighting-only export, and exact restore of all profile metadata on Linux x86_64.
 
 ### Exit Criteria
 
-- Safe switching across profiles 1–4, profile renaming, and verified lossless
-  export → modify → import round-trip.
+- Safe switching across enabled profiles 1–4, profile renaming, profile 3/4
+  toggles, and verified selective export/import with automatic pre-import
+  backup on Linux.
 
 ---
 

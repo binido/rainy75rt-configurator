@@ -12,6 +12,8 @@ import type {
   DksKeyConfig,
   DynamicEffectPreset,
   GamePresetInfo,
+  ImportOptions,
+  ImportResult,
   IpcError,
   KeyLayer,
   KeycodeInfo,
@@ -21,6 +23,7 @@ import type {
   PerKeyLightingUpdate,
   PerformanceConfig,
   PerformanceUpdate,
+  ProfileState,
   SocdQuickPair,
 } from "./types.js";
 
@@ -149,6 +152,13 @@ export async function exportConfigBackup(): Promise<ConfigBackup> {
   return invoke<ConfigBackup>("export_config_backup");
 }
 
+export async function exportConfigSections(
+  scope: BackupRestoreScope,
+): Promise<ConfigBackup> {
+  requireDesktop();
+  return invoke<ConfigBackup>("export_config_sections", { scope });
+}
+
 export async function restoreConfigBackup(
   backup: ConfigBackup,
   scope: BackupRestoreScope,
@@ -160,6 +170,37 @@ export async function restoreConfigBackup(
     scope,
     save,
   });
+}
+
+export async function importConfig(
+  backup: ConfigBackup,
+  options: ImportOptions,
+): Promise<ImportResult> {
+  requireDesktop();
+  return invoke<ImportResult>("import_config", { backup, options });
+}
+
+export async function switchProfile(
+  profileIndex: number,
+): Promise<DeviceSnapshot> {
+  requireDesktop();
+  return invoke<DeviceSnapshot>("switch_profile", { profileIndex });
+}
+
+export async function setProfileName(
+  profileIndex: number,
+  name: string,
+): Promise<ProfileState> {
+  requireDesktop();
+  return invoke<ProfileState>("set_profile_name", { profileIndex, name });
+}
+
+export async function setProfileEnabled(
+  profileIndex: number,
+  enabled: boolean,
+): Promise<ProfileState> {
+  requireDesktop();
+  return invoke<ProfileState>("set_profile_enabled", { profileIndex, enabled });
 }
 
 export async function updatePerformance(

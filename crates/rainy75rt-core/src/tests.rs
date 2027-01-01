@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::backup::{
     AdvancedBackupRegions, BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup,
-    PerformanceBackupRegions,
+    ImportOptions, PerformanceBackupRegions,
 };
 use crate::client::{ClientConfig, Rainy75RtClient};
 use crate::error::{Error, TransportError};
@@ -15,22 +15,23 @@ use crate::model::{
 };
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_heartbeat_request, encode_read_request,
-    encode_save_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_heartbeat_request, encode_profile_switch_request,
+    encode_read_request, encode_save_request, encode_write_request,
 };
 use crate::protocol::memory::{
-    ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE, ADDR_LIGHT_SLEEP_TIME, ADDR_RGB_ENABLE,
-    REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE, REGION_CURRENT_CONFIG, REGION_FIRMWARE_VERSION,
-    REGION_KEY_BIND_MODE, REGION_KEY_BODY, REGION_KEY_BOTTOM_DEAD, REGION_KEY_CONFIG_NAME,
-    REGION_KEY_DYNAMIC, REGION_KEY_MAP, REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN,
-    REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN, REGION_KEY_PRESS, REGION_KEY_PRESS_PRO,
-    REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB, REGION_KEY_RGB_MODE,
-    REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT, REGION_TOP_VALUE,
-    build_game_preset, decode_advanced_key_slot, decode_calibration_config,
+    ADDR_CONFIG_SWITCH_3, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
+    ADDR_LIGHT_SLEEP_TIME, ADDR_RGB_ENABLE, REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE,
+    REGION_CURRENT_CONFIG, REGION_FIRMWARE_VERSION, REGION_KEY_BIND_MODE, REGION_KEY_BODY,
+    REGION_KEY_BOTTOM_DEAD, REGION_KEY_CONFIG_NAME, REGION_KEY_DYNAMIC, REGION_KEY_MAP,
+    REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN, REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN,
+    REGION_KEY_PRESS, REGION_KEY_PRESS_PRO, REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB,
+    REGION_KEY_RGB_MODE, REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT,
+    REGION_TOP_VALUE, build_game_preset, decode_advanced_key_slot, decode_calibration_config,
     decode_firmware_version, decode_keymap_config, decode_lighting_config,
     decode_performance_config, decode_profile_state, decode_switch_bodies, encode_combo_slot_parts,
-    encode_dks_slot, encode_per_key_lighting, encode_performance_regions, game_presets,
-    key_slot_address, primary_led_for_key, socd_slot_address, validate_normal_ordering,
+    encode_dks_slot, encode_per_key_lighting, encode_performance_regions, encode_profile_name,
+    game_presets, key_slot_address, primary_led_for_key, profile_enable_address,
+    profile_name_address, socd_slot_address, validate_normal_ordering,
 };
 use crate::protocol::{
     FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
@@ -104,6 +105,7 @@ fn fast_config() -> ClientConfig {
         read_timeout: Duration::from_millis(25),
         write_timeout: Duration::from_millis(25),
         save_settle_delay: Duration::ZERO,
+        profile_switch_timeout: Duration::from_millis(25),
         telemetry_timeout: Duration::from_millis(25),
         max_attempts: 3,
         retry_delay: Duration::ZERO,
@@ -742,10 +744,27 @@ fn backup_validation_rejects_incompatible_files() {
         Err(Error::InvalidParameter(_))
     ));
 
-    let mut missing_perf_v2 = valid_v2.clone();
-    missing_perf_v2.regions.performance = None;
+    // Selective schema v2 backup with only lighting is valid, while an empty v2 backup fails.
+    let mut lighting_only_v2 = valid_v2.clone();
+    lighting_only_v2.regions.key_map.clear();
+    lighting_only_v2.regions.key_map_fn.clear();
+    lighting_only_v2.regions.performance = None;
+    lighting_only_v2.regions.advanced = None;
+    lighting_only_v2.validate().unwrap();
+    assert_eq!(
+        lighting_only_v2.available_sections(),
+        BackupRestoreScope {
+            keymap: false,
+            lighting: true,
+            performance: false,
+            advanced: false,
+        }
+    );
+
+    let mut empty_v2 = valid_v2.clone();
+    empty_v2.regions = BackupRegions::default();
     assert!(matches!(
-        missing_perf_v2.validate(),
+        empty_v2.validate(),
         Err(Error::InvalidParameter(_))
     ));
 
@@ -1290,6 +1309,258 @@ fn game_presets_generate_valid_performance_and_optional_socd() {
     }
     assert!(matches!(
         build_game_preset("nonexistent", false),
+        Err(Error::InvalidParameter(_))
+    ));
+}
+
+/// Profile rename and enable helpers enforce 10-char limit, slot addresses, and active-profile guard.
+#[test]
+fn profile_rename_and_enable_enforce_bounds_and_verify_readback() {
+    assert_eq!(profile_name_address(0).unwrap(), 0x8007_0268);
+    assert_eq!(profile_name_address(2).unwrap(), 0x8007_0268 + 128);
+    assert!(matches!(
+        profile_name_address(4),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        profile_enable_address(0),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert_eq!(profile_enable_address(2).unwrap(), ADDR_CONFIG_SWITCH_3);
+
+    assert!(matches!(
+        encode_profile_name("   "),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        encode_profile_name("ElevenChars"),
+        Err(Error::InvalidParameter(_))
+    ));
+    let encoded_name = encode_profile_name("FPS配置").unwrap();
+    assert_eq!(&encoded_name[..9], "FPS配置".as_bytes());
+    assert!(encoded_name[9..].iter().all(|&b| b == 0));
+
+    let mut names = vec![0u8; 256];
+    names[0..3].copy_from_slice(b"Mac");
+    names[128..128 + 9].copy_from_slice("FPS配置".as_bytes());
+
+    let transport = MockTransport::new(vec![
+        // set_profile_name(2, "FPS配置")
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(0x8007_0268 + 128, &encoded_name))),
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_CONFIG_NAME.address,
+            &names,
+        ))),
+        // set_profile_enabled(2, true)
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_CONFIG_SWITCH_3, &[1]))),
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_CONFIG_NAME.address,
+            &names,
+        ))),
+        // Attempt to disable currently active profile #3 -> rejected before any write.
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let renamed = client.set_profile_name(2, "FPS配置").unwrap();
+    assert_eq!(renamed.profiles[2].name, "FPS配置");
+
+    let enabled = client.set_profile_enabled(2, true).unwrap();
+    assert!(enabled.config3_enabled);
+
+    assert!(matches!(
+        client.set_profile_enabled(2, false),
+        Err(Error::InvalidParameter(_))
+    ));
+}
+
+/// Profile switch encodes 0xC0, rejects disabled slots, skips telemetry, and verifies active index.
+#[test]
+fn profile_switch_sends_c0_and_reloads_snapshot() {
+    let req = encode_profile_switch_request(1).unwrap();
+    assert_eq!(&req[..6], &[0xBE, 0xC0, 0x06, 0x00, 0x01, 0xED]);
+    assert!(req[6..].iter().all(|&b| b == 0));
+    assert!(matches!(
+        encode_profile_switch_request(4),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let u16_fill =
+        |val: u16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+    let mut names = vec![0u8; 256];
+    names[64..71].copy_from_slice(b"Windows");
+
+    let responses = vec![
+        // Switching to disabled profile 2 fails before transmitting 0xC0.
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+        // Switching from 0 -> 1 succeeds after skipping interleaved telemetry.
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+        Ok(Some(build_telemetry_report(30_400, 0))),
+        Ok(Some(build_config_change_report(1))),
+        // Full snapshot reload for profile 1
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[43, 0, 0, 0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_CONFIG_NAME.address,
+            &names,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP.address,
+            &u16_fill(41),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_FN.address,
+            &u16_fill(1000),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_COVER.address,
+            &u16_fill(1000),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BIND_MODE.address,
+            &[0u8; KEY_COUNT],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_PROPERTY.address,
+            &[0u8; KEY_COUNT],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_NORMAL_PRESS.address,
+            &u16_fill(1600),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_NORMAL_RETURN.address,
+            &u16_fill(800),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_PRESS.address,
+            &u16_fill(50),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RETURN.address,
+            &u16_fill(30),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_TOP_DEAD.address,
+            &u16_fill(1000),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BOTTOM_DEAD.address,
+            &u16_fill(0),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_PRESS_PRO.address,
+            &u16_fill(1000),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BODY.address,
+            &u16_fill(1),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB.address,
+            &[0xFFu8; LED_COUNT * 3],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB_MODE.address,
+            &[0u8; LED_COUNT],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB_PUBLIC.address,
+            &[1, 1, 1, 1, 0, 0, 0, 0, 1],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_DYNAMIC.address,
+            &[85, 144, 255, 30, 26],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_TACTILE_LIGHT.address,
+            &[0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_AUTO_CALIB_ENABLE.address,
+            &[1],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_TOP_VALUE.address,
+            &u16_fill(30_500),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_BOT_VALUE.address,
+            &u16_fill(19_000),
+        ))),
+    ];
+
+    let mut client = Rainy75RtClient::new(MockTransport::new(responses), fast_config());
+    assert!(matches!(
+        client.switch_profile(2),
+        Err(Error::InvalidParameter(_))
+    ));
+    let switched = client.switch_profile(1).unwrap();
+    assert_eq!(switched.profiles.active_index, 1);
+    assert_eq!(switched.profiles.profiles[1].name, "Windows");
+}
+
+/// Config import rejects firmware mismatch unless explicitly allowed before any write.
+#[test]
+fn config_import_enforces_firmware_version_guard() {
+    let backup = ConfigBackup {
+        schema_version: BACKUP_SCHEMA_VERSION,
+        vendor_id: VENDOR_ID,
+        product_id: PRODUCT_ID,
+        firmware_packed: 47,
+        firmware_display: "v0.0.47".to_owned(),
+        active_profile_index: 1,
+        active_profile_name: "Windows".to_owned(),
+        regions: BackupRegions {
+            key_rgb: vec![0xFF; LED_COUNT * 3],
+            key_rgb_mode: vec![0; LED_COUNT],
+            key_rgb_public: vec![1, 1, 1, 1, 0, 0, 0, 0, 1],
+            key_dynamic: vec![85, 144, 255, 30, 26],
+            tactile_light: vec![0],
+            ..Default::default()
+        },
+    };
+    backup.validate().unwrap();
+
+    let transport = MockTransport::new(vec![Ok(Some(build_read_response(
+        REGION_FIRMWARE_VERSION.address,
+        &[43, 0, 0, 0], // device runs v0.0.43 while file targets v0.0.47
+    )))]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    assert!(matches!(
+        client.import_config(
+            &backup,
+            ImportOptions {
+                scope: backup.available_sections(),
+                save: false,
+                allow_firmware_mismatch: false,
+            },
+        ),
         Err(Error::InvalidParameter(_))
     ));
 }

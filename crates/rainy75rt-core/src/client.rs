@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::backup::{
     AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
-    BackupRestoreScope, ConfigBackup, PerformanceBackupRegions,
+    BackupRestoreScope, ConfigBackup, ImportOptions, ImportResult, PerformanceBackupRegions,
 };
 use crate::error::{Error, TransportError};
 use crate::keycodes::is_supported_keycode;
@@ -14,8 +14,8 @@ use crate::model::{
     SocdQuickPair, SwitchType, TelemetryFrame,
 };
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_heartbeat_request, encode_read_request,
-    encode_save_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_heartbeat_request, encode_profile_switch_request,
+    encode_read_request, encode_save_request, encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -31,12 +31,13 @@ use crate::protocol::memory::{
     decode_advanced_key_slot, decode_calibration_config, decode_firmware_version,
     decode_keymap_config, decode_lighting_config, decode_performance_config, decode_profile_state,
     decode_switch_bodies, encode_combo_slot_parts, encode_dks_slot, encode_dynamic_effect_option,
-    encode_per_key_lighting, encode_performance_regions, key_slot_address, socd_slot_address,
-    validate_brightness, validate_normal_ordering, validate_sleep_timeout,
+    encode_per_key_lighting, encode_performance_regions, encode_profile_name, key_slot_address,
+    profile_enable_address, profile_name_address, socd_slot_address, validate_brightness,
+    validate_normal_ordering, validate_sleep_timeout,
 };
 use crate::protocol::{
-    KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W, PRODUCT_ID, SOCD_INDEX_A,
-    SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
+    KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W, PRODUCT_ID,
+    PROFILE_COUNT, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
 };
 use crate::transport::{HidTransport, HidapiTransport};
 
@@ -46,6 +47,7 @@ pub struct ClientConfig {
     pub read_timeout: Duration,
     pub write_timeout: Duration,
     pub save_settle_delay: Duration,
+    pub profile_switch_timeout: Duration,
     pub telemetry_timeout: Duration,
     pub max_attempts: u8,
     pub retry_delay: Duration,
@@ -57,6 +59,7 @@ impl Default for ClientConfig {
             read_timeout: Duration::from_millis(200),
             write_timeout: Duration::from_millis(200),
             save_settle_delay: Duration::from_millis(250),
+            profile_switch_timeout: Duration::from_millis(1000),
             telemetry_timeout: Duration::from_millis(500),
             max_attempts: 3,
             retry_delay: Duration::from_millis(50),
@@ -326,6 +329,113 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         let current = self.read_region(REGION_CURRENT_CONFIG)?;
         let names = self.read_region(REGION_KEY_CONFIG_NAME)?;
         decode_profile_state(&current, &names)
+    }
+
+    /// Renames one onboard profile slot (`0..4`, max 10 chars, 64-byte UTF-8) with readback verification.
+    pub fn set_profile_name(
+        &mut self,
+        profile_index: u8,
+        name: &str,
+    ) -> Result<ProfileState, Error> {
+        let addr = profile_name_address(profile_index)?;
+        let encoded = encode_profile_name(name)?;
+        self.write_and_verify(addr, &encoded)?;
+        self.read_profile_state()
+    }
+
+    /// Enables or disables profile 3 (`index 2`) or profile 4 (`index 3`) with active-profile guard.
+    pub fn set_profile_enabled(
+        &mut self,
+        profile_index: u8,
+        enabled: bool,
+    ) -> Result<ProfileState, Error> {
+        let addr = profile_enable_address(profile_index)?;
+        if !enabled {
+            let current = self.read_region(REGION_CURRENT_CONFIG)?;
+            if current.first().copied() == Some(profile_index) {
+                return Err(Error::InvalidParameter(format!(
+                    "cannot disable active profile #{}; switch to another profile first",
+                    profile_index + 1
+                )));
+            }
+        }
+        self.write_and_verify(addr, &[u8::from(enabled)])?;
+        self.read_profile_state()
+    }
+
+    /// Switches active onboard profile via opcode `0xC0`, awaits confirmation, and reloads full config.
+    pub fn switch_profile(&mut self, profile_index: u8) -> Result<DeviceSnapshot, Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+        if usize::from(profile_index) >= PROFILE_COUNT {
+            return Err(Error::InvalidParameter(format!(
+                "profile index {profile_index} out of range 0..{PROFILE_COUNT}"
+            )));
+        }
+
+        let current = self.read_region(REGION_CURRENT_CONFIG)?;
+        let active = current[0];
+        if (profile_index == 2 && current[4] == 0) || (profile_index == 3 && current[8] == 0) {
+            return Err(Error::InvalidParameter(format!(
+                "profile #{} is disabled; enable it before switching",
+                profile_index + 1
+            )));
+        }
+        if active == profile_index {
+            return self.read_full_snapshot();
+        }
+
+        let request = encode_profile_switch_request(profile_index)?;
+        if let Err(err) = self.transport.write_report(&request) {
+            return Err(self.handle_transport_error(err));
+        }
+
+        // Hardware v0.0.43 echoes [BE C0 06 00 <profile_index> ED] ~219 ms after switching banks.
+        let deadline = Instant::now() + self.config.profile_switch_timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Timeout {
+                    attempts: 1,
+                    timeout_ms: self.config.profile_switch_timeout.as_millis() as u64,
+                });
+            }
+
+            let raw_report = match self.transport.read_report_timeout(remaining) {
+                Ok(Some(buf)) => buf,
+                Ok(None) => {
+                    return Err(Error::Timeout {
+                        attempts: 1,
+                        timeout_ms: self.config.profile_switch_timeout.as_millis() as u64,
+                    });
+                }
+                Err(err) => return Err(self.handle_transport_error(err)),
+            };
+
+            match decode_input_report(&raw_report) {
+                Ok(InboundFrame::ConfigChanged {
+                    profile_index: resp_idx,
+                }) if resp_idx == profile_index => break,
+                Ok(InboundFrame::Telemetry(_)) => continue,
+                Ok(other) => {
+                    return Err(Error::UnexpectedResponse(format!(
+                        "unexpected frame while switching to profile #{}: {other:?}",
+                        profile_index + 1
+                    )));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        let snapshot = self.read_full_snapshot()?;
+        if snapshot.profiles.active_index != profile_index {
+            return Err(Error::UnexpectedResponse(format!(
+                "profile switch verification failed: expected index {profile_index}, active is {}",
+                snapshot.profiles.active_index
+            )));
+        }
+        Ok(snapshot)
     }
 
     /// Reads a lightweight summary (firmware + active profile) for `device`.
@@ -756,8 +866,22 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         self.set_per_key_lighting(&current.per_key)
     }
 
-    /// Captures a lossless open JSON backup of keymap, lighting, performance, and advanced regions.
+    /// Captures a lossless open JSON backup of all writable configuration sections.
     pub fn export_backup(&mut self) -> Result<ConfigBackup, Error> {
+        self.export_backup_sections(BackupRestoreScope::default())
+    }
+
+    /// Captures selected configuration sections into an open schema v2 JSON export file.
+    pub fn export_backup_sections(
+        &mut self,
+        scope: BackupRestoreScope,
+    ) -> Result<ConfigBackup, Error> {
+        if scope.is_empty() {
+            return Err(Error::InvalidParameter(
+                "select at least one configuration section to export".to_owned(),
+            ));
+        }
+
         let firmware = self.read_firmware_version()?;
         let profiles = self.read_profile_state()?;
         let active_profile_name = profiles
@@ -766,44 +890,62 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             .map(|slot| slot.name.clone())
             .unwrap_or_default();
 
-        let performance = PerformanceBackupRegions {
-            key_property: self.read_region(REGION_KEY_PROPERTY)?,
-            key_normal_press: self.read_region(REGION_KEY_NORMAL_PRESS)?,
-            key_normal_return: self.read_region(REGION_KEY_NORMAL_RETURN)?,
-            key_press: self.read_region(REGION_KEY_PRESS)?,
-            key_return: self.read_region(REGION_KEY_RETURN)?,
-            key_top_dead: self.read_region(REGION_KEY_TOP_DEAD)?,
-            key_bottom_dead: self.read_region(REGION_KEY_BOTTOM_DEAD)?,
-            key_press_pro: self.read_region(REGION_KEY_PRESS_PRO)?,
+        let (key_map, key_map_fn) = if scope.keymap {
+            (
+                self.read_region(REGION_KEY_MAP)?,
+                self.read_region(REGION_KEY_MAP_FN)?,
+            )
+        } else {
+            (Vec::new(), Vec::new())
         };
 
-        let key_map_cover = self.read_region(REGION_KEY_MAP_COVER)?;
-        let key_bind_mode = self.read_region(REGION_KEY_BIND_MODE)?;
-        let mut bind_slots = Vec::new();
-        for (idx, &mode_raw) in key_bind_mode.iter().enumerate() {
-            if mode_raw == 1 || mode_raw == 2 {
-                let key_index = idx as u8;
-                let slot_addr = bind_setting_address(key_index)?;
-                let bytes = self.read_raw(slot_addr, BIND_KEY_SETTING_SLOT_LEN)?;
-                bind_slots.push(AdvancedSlotBackup { key_index, bytes });
+        let (key_rgb, key_rgb_mode, key_rgb_public, key_dynamic, tactile_light) = if scope.lighting
+        {
+            (
+                self.read_region(REGION_KEY_RGB)?,
+                self.read_region(REGION_KEY_RGB_MODE)?,
+                self.read_region(REGION_KEY_RGB_PUBLIC)?,
+                self.read_region(REGION_KEY_DYNAMIC)?,
+                self.read_region(REGION_TACTILE_LIGHT)?,
+            )
+        } else {
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        };
+
+        let performance = if scope.performance {
+            Some(PerformanceBackupRegions {
+                key_property: self.read_region(REGION_KEY_PROPERTY)?,
+                key_normal_press: self.read_region(REGION_KEY_NORMAL_PRESS)?,
+                key_normal_return: self.read_region(REGION_KEY_NORMAL_RETURN)?,
+                key_press: self.read_region(REGION_KEY_PRESS)?,
+                key_return: self.read_region(REGION_KEY_RETURN)?,
+                key_top_dead: self.read_region(REGION_KEY_TOP_DEAD)?,
+                key_bottom_dead: self.read_region(REGION_KEY_BOTTOM_DEAD)?,
+                key_press_pro: self.read_region(REGION_KEY_PRESS_PRO)?,
+            })
+        } else {
+            None
+        };
+
+        let advanced = if scope.advanced {
+            let key_map_cover = self.read_region(REGION_KEY_MAP_COVER)?;
+            let key_bind_mode = self.read_region(REGION_KEY_BIND_MODE)?;
+            let mut bind_slots = Vec::new();
+            for (idx, &mode_raw) in key_bind_mode.iter().enumerate() {
+                if mode_raw == 1 || mode_raw == 2 {
+                    let key_index = idx as u8;
+                    let slot_addr = bind_setting_address(key_index)?;
+                    let bytes = self.read_raw(slot_addr, BIND_KEY_SETTING_SLOT_LEN)?;
+                    bind_slots.push(AdvancedSlotBackup { key_index, bytes });
+                }
             }
-        }
-        let advanced = AdvancedBackupRegions {
-            key_map_cover,
-            key_bind_mode,
-            bind_slots,
-        };
-
-        let regions = BackupRegions {
-            key_map: self.read_region(REGION_KEY_MAP)?,
-            key_map_fn: self.read_region(REGION_KEY_MAP_FN)?,
-            key_rgb: self.read_region(REGION_KEY_RGB)?,
-            key_rgb_mode: self.read_region(REGION_KEY_RGB_MODE)?,
-            key_rgb_public: self.read_region(REGION_KEY_RGB_PUBLIC)?,
-            key_dynamic: self.read_region(REGION_KEY_DYNAMIC)?,
-            tactile_light: self.read_region(REGION_TACTILE_LIGHT)?,
-            performance: Some(performance),
-            advanced: Some(advanced),
+            Some(AdvancedBackupRegions {
+                key_map_cover,
+                key_bind_mode,
+                bind_slots,
+            })
+        } else {
+            None
         };
 
         let backup = ConfigBackup {
@@ -814,7 +956,17 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             firmware_display: firmware.display,
             active_profile_index: profiles.active_index,
             active_profile_name,
-            regions,
+            regions: BackupRegions {
+                key_map,
+                key_map_fn,
+                key_rgb,
+                key_rgb_mode,
+                key_rgb_public,
+                key_dynamic,
+                tactile_light,
+                performance,
+                advanced,
+            },
         };
         backup.validate()?;
         Ok(backup)
@@ -828,20 +980,31 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         save: bool,
     ) -> Result<DeviceSnapshot, Error> {
         backup.validate()?;
-        if !scope.keymap && !scope.lighting && !scope.performance && !scope.advanced {
+        if scope.is_empty() {
             return Err(Error::InvalidParameter(
                 "select at least one backup section to restore".to_owned(),
             ));
         }
 
-        if scope.performance && backup.regions.performance.is_none() {
+        let available = backup.available_sections();
+        if scope.keymap && !available.keymap {
             return Err(Error::InvalidParameter(
-                "backup file does not contain performance regions (schema v1)".to_owned(),
+                "backup file does not contain keymap regions".to_owned(),
             ));
         }
-        if scope.advanced && backup.regions.advanced.is_none() {
+        if scope.lighting && !available.lighting {
             return Err(Error::InvalidParameter(
-                "backup file does not contain advanced key regions (schema v1)".to_owned(),
+                "backup file does not contain lighting regions".to_owned(),
+            ));
+        }
+        if scope.performance && !available.performance {
+            return Err(Error::InvalidParameter(
+                "backup file does not contain performance regions".to_owned(),
+            ));
+        }
+        if scope.advanced && !available.advanced {
+            return Err(Error::InvalidParameter(
+                "backup file does not contain advanced key regions".to_owned(),
             ));
         }
 
@@ -886,6 +1049,35 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         }
 
         self.read_full_snapshot()
+    }
+
+    /// Validates firmware compatibility, captures an automatic pre-import backup, and imports selected sections.
+    pub fn import_config(
+        &mut self,
+        backup: &ConfigBackup,
+        options: ImportOptions,
+    ) -> Result<ImportResult, Error> {
+        backup.validate()?;
+        if options.scope.is_empty() {
+            return Err(Error::InvalidParameter(
+                "select at least one configuration section to import".to_owned(),
+            ));
+        }
+
+        let current_fw = self.read_firmware_version()?;
+        if !options.allow_firmware_mismatch && current_fw.packed != backup.firmware_packed {
+            return Err(Error::InvalidParameter(format!(
+                "configuration firmware {} does not match connected keyboard firmware {}",
+                backup.firmware_display, current_fw.display
+            )));
+        }
+
+        let pre_import_backup = self.export_backup()?;
+        let snapshot = self.restore_backup(backup, options.scope, options.save)?;
+        Ok(ImportResult {
+            snapshot,
+            pre_import_backup,
+        })
     }
 
     /// Reads auto-calibration state and per-key ADC calibration endpoints.

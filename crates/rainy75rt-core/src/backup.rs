@@ -1,13 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::model::DeviceSnapshot;
 use crate::protocol::memory::BIND_KEY_SETTING_SLOT_LEN;
 use crate::protocol::{KEY_COUNT, LED_COUNT, PRODUCT_ID, VENDOR_ID};
 
-/// Current schema version for open Rainy 75 RT JSON backups.
+/// Current schema version for open Rainy 75 RT JSON backups and exports.
 pub const BACKUP_SCHEMA_VERSION: u32 = 2;
 
-/// Selective sections restored from a `ConfigBackup`.
+/// Selective sections included in an export or restored from a `ConfigBackup`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupRestoreScope {
@@ -31,15 +32,34 @@ impl Default for BackupRestoreScope {
 }
 
 impl BackupRestoreScope {
+    /// Returns true if no sections are selected.
+    pub fn is_empty(self) -> bool {
+        !self.keymap && !self.lighting && !self.performance && !self.advanced
+    }
+
     /// Returns a scope enabling every section present in `backup`.
     pub fn for_backup(backup: &ConfigBackup) -> Self {
-        Self {
-            keymap: true,
-            lighting: true,
-            performance: backup.regions.performance.is_some(),
-            advanced: backup.regions.advanced.is_some(),
-        }
+        backup.available_sections()
     }
+}
+
+/// Options governing a safe configuration import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportOptions {
+    pub scope: BackupRestoreScope,
+    #[serde(default)]
+    pub save: bool,
+    #[serde(default)]
+    pub allow_firmware_mismatch: bool,
+}
+
+/// Result returned by `import_config`, pairing the refreshed snapshot with a pre-import backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub snapshot: DeviceSnapshot,
+    pub pre_import_backup: ConfigBackup,
 }
 
 /// Raw 48-byte advanced key slot captured for one active Combo or DKS key.
@@ -73,16 +93,23 @@ pub struct AdvancedBackupRegions {
     pub bind_slots: Vec<AdvancedSlotBackup>,
 }
 
-/// Raw region bytes captured for lossless backup and restore.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Raw region bytes captured for lossless backup, selective export, and restore.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupRegions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_map: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_map_fn: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_rgb: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_rgb_mode: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_rgb_public: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_dynamic: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tactile_light: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<PerformanceBackupRegions>,
@@ -90,7 +117,7 @@ pub struct BackupRegions {
     pub advanced: Option<AdvancedBackupRegions>,
 }
 
-/// Open, versioned configuration backup produced before mutating device settings.
+/// Open, versioned configuration backup or export file for Rainy 75 RT.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigBackup {
@@ -105,6 +132,23 @@ pub struct ConfigBackup {
 }
 
 impl ConfigBackup {
+    /// Reports which configuration sections are present in this file.
+    pub fn available_sections(&self) -> BackupRestoreScope {
+        let r = &self.regions;
+        let has_keymap = !r.key_map.is_empty() || !r.key_map_fn.is_empty();
+        let has_lighting = !r.key_rgb.is_empty()
+            || !r.key_rgb_mode.is_empty()
+            || !r.key_rgb_public.is_empty()
+            || !r.key_dynamic.is_empty()
+            || !r.tactile_light.is_empty();
+        BackupRestoreScope {
+            keymap: has_keymap,
+            lighting: has_lighting,
+            performance: r.performance.is_some(),
+            advanced: r.advanced.is_some(),
+        }
+    }
+
     /// Validates backup schema (v1 or v2), USB product identity, and exact region byte lengths.
     pub fn validate(&self) -> Result<(), Error> {
         if self.schema_version != 1 && self.schema_version != BACKUP_SCHEMA_VERSION {
@@ -119,25 +163,29 @@ impl ConfigBackup {
                 self.vendor_id, self.product_id, VENDOR_ID, PRODUCT_ID
             )));
         }
-        check_len("key_map", &self.regions.key_map, KEY_COUNT * 2)?;
-        check_len("key_map_fn", &self.regions.key_map_fn, KEY_COUNT * 2)?;
-        check_len("key_rgb", &self.regions.key_rgb, LED_COUNT * 3)?;
-        check_len("key_rgb_mode", &self.regions.key_rgb_mode, LED_COUNT)?;
-        check_len("key_rgb_public", &self.regions.key_rgb_public, 9)?;
-        check_len("key_dynamic", &self.regions.key_dynamic, 5)?;
-        check_len("tactile_light", &self.regions.tactile_light, 1)?;
 
-        if self.schema_version == BACKUP_SCHEMA_VERSION {
-            if self.regions.performance.is_none() {
-                return Err(Error::InvalidParameter(
-                    "schema v2 backup is missing performance regions".to_owned(),
-                ));
-            }
-            if self.regions.advanced.is_none() {
-                return Err(Error::InvalidParameter(
-                    "schema v2 backup is missing advanced key regions".to_owned(),
-                ));
-            }
+        let sections = self.available_sections();
+        if sections.is_empty() {
+            return Err(Error::InvalidParameter(
+                "backup file contains no configuration sections".to_owned(),
+            ));
+        }
+        if self.schema_version == 1 && (!sections.keymap || !sections.lighting) {
+            return Err(Error::InvalidParameter(
+                "schema v1 backup must include both keymap and lighting regions".to_owned(),
+            ));
+        }
+
+        if sections.keymap {
+            check_len("key_map", &self.regions.key_map, KEY_COUNT * 2)?;
+            check_len("key_map_fn", &self.regions.key_map_fn, KEY_COUNT * 2)?;
+        }
+        if sections.lighting {
+            check_len("key_rgb", &self.regions.key_rgb, LED_COUNT * 3)?;
+            check_len("key_rgb_mode", &self.regions.key_rgb_mode, LED_COUNT)?;
+            check_len("key_rgb_public", &self.regions.key_rgb_public, 9)?;
+            check_len("key_dynamic", &self.regions.key_dynamic, 5)?;
+            check_len("tactile_light", &self.regions.tactile_light, 1)?;
         }
 
         if let Some(perf) = &self.regions.performance {

@@ -33,6 +33,7 @@ pub const OPCODE_TELEMETRY: u8 = 0xFD;
 
 pub const READ_REQUEST_LEN: usize = 11;
 pub const SHORT_ACK_LEN: usize = 5;
+pub const CONFIG_SWITCH_FRAME_LEN: usize = 6;
 pub const TELEMETRY_1001_LEN: usize = 1001;
 /// Largest payload that fits inside one 1024-byte read or write frame (1024 - 13).
 pub const MAX_READ_PAYLOAD: usize = REPORT_SIZE - 13;
@@ -41,6 +42,10 @@ pub const MAX_WRITE_PAYLOAD: usize = REPORT_SIZE - 13;
 pub const KEY_COUNT: usize = 81;
 pub const LED_COUNT: usize = 85;
 pub const PROFILE_COUNT: usize = 4;
+/// Maximum display character count allowed for onboard profile names.
+pub const PROFILE_NAME_MAX_CHARS: usize = 10;
+/// Fixed UTF-8 zero-padded slot size in bytes for each profile name.
+pub const PROFILE_NAME_SLOT_BYTES: usize = 64;
 /// Keycode value representing an empty or cleared binding slot.
 pub const KEYCODE_EMPTY: i16 = 1000;
 /// Maximum RGB backlight brightness accepted by the Rainy 75 RT configurator.
