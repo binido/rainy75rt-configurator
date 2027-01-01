@@ -97,9 +97,22 @@ tested).
   - `keyReplace`, `SOCDSetting`, `keyBindModeSetting`, `groupKeysSetting`,
     `DKSKeysSetting`, `setConfigName`, `setConfigSwitch`, `lightSwitchChange`
     return write success boolean / raw result without readback verification.
-- Exact write acknowledgement frame shape is unobserved (writes not sent).
-  Since transport resolves on any input report, a telemetry frame could be
-  mistaken for a write ack if telemetry were streaming during writes.
+- Confirmed write acknowledgement (v0.0.43): every `0x03` write returns
+  `BE 03 05 00 ED` (5 logical bytes, no CRC, zero-padded to 1024). Because the
+  vendor transport resolves on any input report, a clean-room client must
+  explicitly match `InboundFrame::WriteAck` while skipping interleaved `0xFD`
+  telemetry or `0xC0` notifications.
+- Confirmed `0x02` Save behaviour (v0.0.43): sending `BE 02 05 00 ED` emits no
+  HID reply within 500 ms. In the legacy app, `send()` times out and retries 3
+  times, and `toSave()` ignores the returned `null` and unconditionally returns
+  `true`. A clean-room client should transmit `0x02` **once** (avoiding 3
+  duplicate flash commits), wait a settle window (~250 ms) draining any
+  optional ack, and then verify device liveness via a `0x04` read (e.g.,
+  `firmwareVersion`).
+- Post-write heartbeat quirk (Confirmed on v0.0.43): immediately after a
+  multi-region write burst (such as a full backup restore), the first `0x00`
+  heartbeat may time out without starting `0xFD` frames; retrying `0x00` after
+  ~50 ms starts the `0xFD` telemetry stream immediately.
 
 ## Device-level status and sleep/init checks
 
@@ -152,8 +165,12 @@ tested).
   non-zero bytes if suspicious.
 - Serialize TX with at most one outstanding read/write; heartbeat telemetry
   bursts should pause or be demultiplexed during bulk config reads.
-- On write, do not assume ack type `0x04`; accept the response type observed
-  when write tests become authorized, and verify by readback where the source
-  app does.
+- On `0x03` writes, explicitly await the confirmed 5-byte `BE 03 05 00 ED` ack
+  while demultiplexing `0xFD`/`0xC0`, and verify written bytes via `0x04`
+  readback.
+- On `0x02` Save, transmit once without retrying, wait ~250 ms, and check
+  liveness with a `0x04` read.
+- Retry `0x00` heartbeat up to 3 times if the first heartbeat after a write
+  burst times out.
 - After timeout/transport failure, re-enumerate HID device and reattach;
   surface actionable errors to the user instead of silent null.

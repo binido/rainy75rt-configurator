@@ -15,9 +15,11 @@ All design decisions are grounded in our clean-room research under
    We do not build multi-vendor plugin systems, generic protocol registries, or
    abstractions for standard Rainy 75 (`0x320F:0x5055`), Rainy 98, or Zen 65 RT.
 2. **Confirmed commands only in production code.**
-   Only commands and memory regions verified against physical hardware are
-   implemented in the active protocol layer. Unverified write, save, reset,
-   calibration, and firmware-update opcodes stay documented in
+   Only commands and memory regions verified against physical hardware (`0x00`
+   heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
+   regions) are implemented in the active protocol layer. Unverified profile
+   switch (`0xC0`), reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration
+   (`0xFE`), and DFU (`0xFC`) opcodes stay documented in
    `docs/research/protocol/` until explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
    The keyboard exposes a single vendor HID interface (`0xFF60:0x61`) that
@@ -27,10 +29,11 @@ All design decisions are grounded in our clean-room research under
    inbound frames are demultiplexed by opcode, address, and length rather than
    accepting the first arbitrary report.
 4. **Thin, safe IPC boundary.**
-   Tauri IPC exposes high-level, typed domain operations (`detect_devices`,
-   `connect_device`, `disconnect_device`, `get_connection_status`,
-   `get_device_info`, `read_device_config`). The frontend never receives raw
-   HID access, raw packet builders, or arbitrary SRAM/flash memory addresses.
+   Tauri IPC exposes high-level, typed domain operations (connection lifecycle,
+   device info/config reads, supported keycode/effect catalogs, guarded keymap
+   and lighting edits, explicit `save_to_flash`, and open JSON backup/restore).
+   The frontend never receives raw HID access, raw packet builders, or
+   arbitrary SRAM/flash memory addresses.
 5. **Tauri-independent core & testability.**
    `rainy75rt-core` has zero dependency on Tauri. Both `rainy75rt-cli` and
    `src-tauri` consume `rainy75rt-core`. Transport I/O sits behind a narrow
@@ -54,9 +57,10 @@ rainy75rt-configurator/
 │   │       │   ├── frame.rs   # Read/heartbeat encoding, response/telemetry decoding
 │   │       │   └── memory.rs  # Verified 25-region read map & typed payload decoders
 │   │       ├── model.rs       # Domain structs (DeviceSnapshot, Lighting, Performance, ...)
-│   │       ├── keycodes.rs    # Clean-room keycode label & layout metadata (81 keys)
-│   │       └── client.rs      # Rainy75RtClient<T> & serialized session management
-│   └── rainy75rt-cli/         # Standalone diagnostic CLI (detect/info/check/read-config/diagnose)
+│   │       ├── keycodes.rs    # Clean-room keycode catalog (150 RT codes) & label decoder
+│   │       ├── backup.rs      # Lossless schema v1 JSON backup & selective restore validation
+│   │       └── client.rs      # Rainy75RtClient<T> & serialized read/write/save session
+│   └── rainy75rt-cli/         # Standalone CLI (detect/info/check/read-config/diagnose/backup/restore/set-key/set-lighting/save)
 ├── src-tauri/                 # Desktop shell, Managed AppState mutex, typed IPC commands
 ├── src/                       # Svelte 5 + TypeScript + Tailwind + shadcn-svelte + Paraglide JS
 └── docs/
@@ -101,16 +105,23 @@ rainy75rt-configurator/
   - `encode_read_request(address, length) -> Result<[u8; 1024], Error>`:
     Encodes `[0xBE, 0x04, 0x0B, 0x00, addr_le(4), len_be(2), 0xED]` zero-padded
     to 1024 bytes. Rejects `length == 0` or `length > 1011`.
+  - `encode_write_request(address, payload) -> Result<[u8; 1024], Error>`:
+    Encodes `[0xBE, 0x03, plen_le(2), addr_le(4), len_be(2), payload, crc16_le(2), 0xED]`
+    zero-padded to 1024 bytes. Rejects `payload.is_empty()` or `payload.len() > 1011`.
+  - `encode_save_request() -> [u8; 1024]`:
+    Encodes `[0xBE, 0x02, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
   - `encode_heartbeat_request() -> [u8; 1024]`:
     Encodes `[0xBE, 0x00, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
   - `decode_input_report(report: &[u8]) -> Result<InboundFrame, Error>`:
-    Validates minimum length, `report[0] == 0xBE`, `plen` bounds (`<= 1024`),
-    `report[plen - 1] == 0xED`, and CRC-16/MODBUS over `report[0..plen - 3]`
-    against `u16::from_le_bytes([report[plen - 3], report[plen - 2]])`.
+    Validates `report[0] == 0xBE`, `plen` bounds (`<= 1024`),
+    `report[plen - 1] == 0xED`, and CRC-16/MODBUS on payload-bearing frames.
     Dispatches into:
+    - `InboundFrame::WriteAck` (confirmed 5-byte `BE 03 05 00 ED`, no CRC)
+    - `InboundFrame::SaveAck` (defensive 5-byte `BE 02 05 00 ED` if emitted by
+      newer firmware)
     - `InboundFrame::ReadResponse { opcode, address, length, payload }` (for
       opcode `0x04`, or `0x01` if ever returned)
-    - `InboundFrame::Telemetry1001(TelemetryFrame)` (for opcode `0xFD`,
+    - `InboundFrame::Telemetry(TelemetryFrame)` (for opcode `0xFD`,
       `plen == 1001`)
     - `InboundFrame::ConfigChanged { profile_index }` (for opcode `0xC0`,
       `plen == 6`)
@@ -132,13 +143,18 @@ rainy75rt-configurator/
 
 - `Rainy75RtClient<T: HidTransport>` owns the transport exclusively (`&mut self`
   for all I/O), preventing concurrent unsynchronized sends.
-- **Per-command timeout & demultiplexing**:
-  Each `read_region(address, length)` transaction has its own explicit timeout
-  (default 150 ms per attempt, up to 3 attempts with 50 ms backoff — never a
-  shared mutable timeout like the vendor WebHID transport). While waiting for
-  the response within the deadline, any interleaved `0xFD` telemetry frames or
-  `0xC0` notifications are parsed and skipped cleanly rather than falsely
-  satisfying the read request.
+- **Per-command timeout, readback verification & demultiplexing**:
+  Each `read_region`, `write_raw`, and `sample_telemetry` transaction has its
+  own explicit timeout (default 200 ms for read/write, 500 ms for telemetry, up
+  to 3 attempts with 50 ms backoff — never a shared mutable timeout like the
+  vendor WebHID transport). Every domain write (`set_key_mapping`,
+  `apply_lighting_global_update`, `set_per_key_lighting`, `restore_backup`)
+  waits for the confirmed `BE 03 05 00 ED` ack and immediately reads back the
+  written bytes via `0x04`, returning `Error::UnexpectedResponse` on any
+  mismatch. `save_to_flash()` transmits `0x02` once (preventing triple flash
+  commits on silent-ack firmware `v0.0.43`), settles 250 ms, and verifies
+  keyboard liveness via a `firmwareVersion` read. Interleaved `0xFD` telemetry
+  frames or `0xC0` notifications are parsed and skipped cleanly.
 - **Disconnect detection**:
   If the transport returns `TransportError::Disconnected`, the client
   immediately closes the handle, sets `connected = false`, and returns
@@ -161,6 +177,19 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - `diagnose [--path <hid-path>] [--telemetry] [--json]` — end-to-end
   non-destructive health check covering HID enumeration, permissions, read
   integrity across core regions, and optional single-frame heartbeat telemetry.
+- `keycodes [--json]` / `effects [--json]` — offline Rainy 75 RT supported
+  keycode and dynamic lighting effect catalogs.
+- `backup --out <file>` / `restore --in <file> [--keymap-only|--lighting-only] [--save]` —
+  lossless schema v1 JSON backup and selective restore of keymap and lighting
+  regions.
+- `set-key --layer <main|fn> --index <0..80> (--code <n>|--clear) [--backup <file>] [--save]` —
+  guarded single-key remap or clear (enforces `FnFixedKeys` and RT keycode
+  allow-list) with mandatory readback verification.
+- `set-lighting [flags...] [--backup <file>] [--save]` — global and per-key RGB
+  editing with brightness `0..=40` bounds (`>10` warning) and readback
+  verification.
+- `save [--path <hid-path>]` — commit current RAM changes to keyboard flash
+  via `0x02`.
 
 ### 5. Tauri Backend (`src-tauri`)
 
@@ -172,14 +201,15 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - Structured `IpcError { code, message, hint }` serializes typed core errors
   into predictable codes (`device_not_found`, `permission_denied`,
   `not_connected`, `device_disconnected`, `timeout`, `protocol_error`,
-  `transport_error`) for clean frontend localization and recovery actions.
+  `transport_error`, `internal_error`) for clean frontend localization and
+  recovery actions.
 - Commands exposed:
-  - `detect_devices`
-  - `connect_device`
-  - `disconnect_device`
-  - `get_connection_status`
-  - `get_device_info`
-  - `read_device_config`
+  - Read / session: `detect_devices`, `connect_device`, `disconnect_device`,
+    `get_connection_status`, `get_device_info`, `read_device_config`,
+    `get_supported_keycodes`, `get_dynamic_effects`
+  - Guarded writes & persistence: `set_key_mapping`, `clear_key_mapping`,
+    `update_lighting_global`, `update_per_key_lighting`, `save_to_flash`,
+    `export_config_backup`, `restore_config_backup`
 
 ### 6. Frontend (`src/`)
 
@@ -189,27 +219,30 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   fabricated device data in production mode. When running outside Tauri (e.g.,
   plain Vite preview), displays an explicit runtime notice rather than faking a
   keyboard.
-- Displays:
-  - Detected devices list & connect/disconnect controls
-  - Connection status badge & refresh actions
+- Displays and edits:
+  - Detected devices list, connect/disconnect controls, unsaved-changes banner,
+    explicit Save to Flash button, and Export/Restore JSON backup buttons
   - Device identity & firmware version (with update-available indicator when
     firmware < 0.0.47)
-  - Read-only configuration overview tabs/cards: Profiles, Hall-Effect
-    Performance summary, Lighting settings, Switch bodies & Calibration status,
-    Keymap overview
+  - Interactive 81-key ANSI 75% Keymap editor (Main/Fn layers, `FnFixedKeys`
+    lock badges, right-click clear, categorized/searchable keycode picker)
+  - RGB Lighting editor (master toggle, 20 dynamic presets, H/S/V `0..=40` with
+    `>10` confirmation warning, speed, Caps/Fn/WinLock/tactile indicators,
+    sleep timeout, and multi-select per-key static/dynamic RGB grid with fast
+    selection sets)
+  - Read-only configuration overview for upcoming phases: Profiles, Hall-Effect
+    Performance summary, Switch bodies & Calibration bounds
   - Clear, localized error banners with actionable troubleshooting hints.
 
-## Future Write Architecture (Phase 3+)
+## Future Write Architecture (Phase 4+)
 
-When write experiments are explicitly authorized by the user:
-
-1. A dedicated `backup` service will snapshot all confirmed readable regions
-   into a timestamped local JSON backup before any write is permitted.
-2. Write operations (`0x03`), flash persistence (`0x02`), and profile switching
-   (`0xC0`) will live behind explicit typed domain mutations with range/bounds
-   validation and mandatory readback verification matching the vendor's safety
-   rules (e.g., verifying all 8 performance regions after write).
+1. Phase 4 extends typed domain mutations to the 8 Hall-effect performance
+   regions (with mandatory 8-region readback), SOCD override layer, Combo keys,
+   and 48-byte DKS slots.
+2. Phase 5 adds `0xC0` profile switching (after hardware verification of
+   per-profile vs. global flash banking), profile renaming, and full-snapshot
+   open JSON export/import.
 3. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
-   `0xFE` calibration write, `0xFC` DFU) will require explicit confirmation
-   gates and separate safety tests. Active firmware flashing remains out of
-   scope for initial releases.
+   `0xFE` calibration write, `0xFC` DFU) remain explicitly gated behind future
+   hardware verification and double-confirmation dialogs. Active firmware
+   flashing remains out of scope for initial releases.

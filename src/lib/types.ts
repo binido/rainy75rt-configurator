@@ -35,6 +35,23 @@ export interface ProfileState {
   profiles: ProfileSlot[];
 }
 
+export type KeyLayer = "main" | "fn";
+
+export type KeycodeCategory =
+  "basic" | "extended" | "system" | "keyboard" | "rtOther";
+
+export interface KeycodeInfo {
+  code: number;
+  label: string;
+  category: KeycodeCategory;
+}
+
+export interface DynamicEffectPreset {
+  optionId: number;
+  rawByte: number;
+  name: string;
+}
+
 export type KeyMode =
   | { kind: "normal" }
   | { kind: "rapidTrigger" }
@@ -116,6 +133,52 @@ export interface LightingConfig {
   brightness: number;
   speed: number;
   perKey: KeyRgb[];
+}
+
+export interface LightingGlobalUpdate {
+  enabled?: boolean;
+  effectOptionId?: number;
+  hue?: number;
+  saturation?: number;
+  brightness?: number;
+  speed?: number;
+  capsIndicator?: boolean;
+  fnIndicator?: boolean;
+  winLockIndicator?: boolean;
+  tactileLight?: boolean;
+  sleepTimeoutSecs?: number;
+}
+
+export interface PerKeyLightingUpdate {
+  keyIndex: number;
+  mode: LedMode;
+  color: RgbColor;
+}
+
+export interface BackupRegions {
+  keyMap: number[];
+  keyMapFn: number[];
+  keyRgb: number[];
+  keyRgbMode: number[];
+  keyRgbPublic: number[];
+  keyDynamic: number[];
+  tactileLight: number[];
+}
+
+export interface ConfigBackup {
+  schemaVersion: number;
+  vendorId: number;
+  productId: number;
+  firmwarePacked: number;
+  firmwareDisplay: string;
+  activeProfileIndex: number;
+  activeProfileName: string;
+  regions: BackupRegions;
+}
+
+export interface BackupRestoreScope {
+  keymap: boolean;
+  lighting: boolean;
 }
 
 export interface CalibrationConfig {

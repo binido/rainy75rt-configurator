@@ -301,3 +301,50 @@ verified read-only protocol framing using dynamic sysfs discovery and standard
   ~0.5–1 s after `close()`. Keeping one open session in the desktop app avoids
   repeated reconnects, and `EPROTO`/`ENODEV` errors are mapped to
   `DeviceDisconnected`.
+
+## Phase 3 controlled write & save verification (2027-01-01)
+
+With explicit user approval to advance to Phase 3, controlled, reversible
+write and save tests were executed on the physical Rainy 75 RT (firmware
+v0.0.43, Linux x86_64) after taking a full 24-region baseline backup outside
+the repository (`scratch/phase3-backup-2027-01-01.json`):
+
+1. **Initial `0x03` / `0x02` wire probe (`scratch/phase3-write-probe.json`)**:
+   - Sent 1-byte RAM write `0x03` to `light_h` (`0x80080B79`): `144 -> 145`
+     (`be 03 0e 00 79 0b 08 80 00 01 91 39 20 ed`).
+   - Received exact 5-byte ack `be 03 05 00 ed` (zero-padded to 1024, no CRC,
+     `nonzero_tail_count = 0`).
+   - Readback of `key_dynamic` confirmed `[85, 145, 255, 30, 26]`.
+   - Restored `light_h` `145 -> 144`
+     (`be 03 0e 00 79 0b 08 80 00 01 90 f8 e0 ed`), received `be 03 05 00 ed`,
+     and confirmed readback `[85, 144, 255, 30, 26]`.
+   - Sent idempotent Save `0x02` (`be 02 05 00 ed`) after restoring `144`: no
+     HID ack arrived within 500 ms (matching legacy `toSave()` ignoring the
+     transport return value). Full 24-region readback showed **0 diffs** vs.
+     the pre-test baseline.
+2. **Rust `rainy75rt-core` opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`)**:
+   - Exported full pre-test `ConfigBackup` and `DeviceSnapshot`.
+   - Executed reversible RAM-only writes (no `0x02` flash save) inside one
+     session:
+     - Global lighting write (`light_h` `orig -> orig + 1`) + readback verify.
+     - Single-key Main-layer remap (`key_map` index 0 `Esc -> F1`) + readback
+       verify, plus local `FnFixedKeys` guard rejecting Fn remap on index 0.
+     - Per-key RGB write across serpentine index 0 (`LED 14`) and Spacebar
+       index 75 (5-LED fan-out `LEDs 75..=79`, `Static #123456`) with full
+       255-byte `key_Rgb` and 85-byte `key_RgbMode` readback verification.
+   - Restored both keymap and lighting from the in-memory `ConfigBackup` and
+     verified bit-for-bit equality with `orig_snapshot.keymap` and
+     `orig_snapshot.lighting`.
+   - Sampled `0x00 -> 0xFD` heartbeat telemetry (observed that the first `0x00`
+     immediately after a multi-region restore can time out at 500 ms while the
+     second attempt after 50 ms succeeds immediately; retry logic added to
+     `Rainy75RtClient::sample_telemetry`).
+   - Result: **1 passed, 0 failed** in 0.55 s.
+3. **CLI live verification (`rainy75rt-cli backup`)**:
+   - Exported schema v1 backup JSON from the connected keyboard after tests and
+     diffed all 7 writable regions (`keyMap`, `keyMapFn`, `keyRgb`,
+     `keyRgbMode`, `keyRgbPublic`, `keyDynamic`, `tactileLight`) against the
+     pre-Phase-3 baseline: **0 diffs**.
+
+Cold power-cycle persistence verification of a non-default `0x02` save remains
+untested (not unplugging/power-cycling hardware automatically).

@@ -1,22 +1,27 @@
 # Limitations and Constraints
 
-## Hardware access limits (read-only policy)
+## Hardware access limits (controlled safety policy)
 
-The physical Rainy 75 RT was used under an exclusive, strictly read-only rule:
+Initial Phase 0–2 research ran under a strictly read-only rule. During Phase 3
+(with explicit user approval and full 24-region baseline backup), controlled
+reversible `0x03` RAM writes and an idempotent `0x02` Save were verified on
+the physical Rainy 75 RT (`v0.0.43`).
 
-- **Sent only**: heartbeat `0x00` and read `0x04` commands to the 25
-  addresses verified from the live Rainy 75 RT device config.
-- **Not sent** (so behaviour is Documented, not Confirmed): write `0x03`, save
-  `0x02`, reboot `0xFF`, reset profile `0xEE`, factory recovery `0xEF`,
-  calibration start/stop `0xFE`, DFU `0xFC`, serial query `0x1D`, firmware
-  update status `0x74`, profile switch `0xC0`, and all firmware-download
-  opcodes (`0x80`–`0x83`).
+- **Confirmed on physical hardware**: heartbeat `0x00`, read `0x04` (25
+  addresses), write `0x03` (ack `BE 03 05 00 ED`, verified on `light_h`,
+  `key_map`, `key_map_fn`, `key_Rgb`, `key_RgbMode`, `key_Rgb_public`,
+  `key_dynamic`, `tactile_light`), and idempotent save `0x02` (confirmed to
+  emit no HID ack on `v0.0.43`).
+- **Not sent** (so behaviour remains Documented, not Confirmed): reboot
+  `0xFF`, reset profile `0xEE`, factory recovery `0xEF`, calibration
+  start/stop `0xFE`, DFU `0xFC`, serial query `0x1D`, firmware update status
+  `0x74`, profile switch `0xC0`, and all firmware-download opcodes
+  (`0x80`–`0x83`).
 - Consequences:
-  - Write-acknowledgement frame type/format is not observed.
-  - Persistence across power cycles (RAM writes + Save `0x02`), profile
-    switching, calibration writes, and reset/DFU effects are Documented from
-    source analysis only.
-  - We could not test whether address contents change per active profile
+  - Cold power-cycle persistence of a mutated `0x02` save (vs. unsaved RAM),
+    profile switching, calibration writes, and reset/DFU effects remain
+    untested on hardware.
+  - We have not yet tested whether address contents change per active profile
     (profile banking) or how `currentConfig` bytes are laid out beyond the
     three observed fields.
   - `0x3530` and `0x3531` product identities and descriptors were not probed;

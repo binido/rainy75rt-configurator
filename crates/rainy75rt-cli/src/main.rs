@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
-    DeviceSnapshot, Error, KeyMode, PRODUCT_ID, Rainy75RtClient, USAGE_ID, USAGE_PAGE, VENDOR_ID,
-    enumerate_devices,
+    BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ConfigBackup, DeviceSnapshot, Error, KeyLayer,
+    KeyMode, LightingGlobalUpdate, PRODUCT_ID, Rainy75RtClient, USAGE_ID, USAGE_PAGE, VENDOR_ID,
+    dynamic_effect_presets, enumerate_devices, supported_keycodes,
 };
 use serde::Serialize;
 
@@ -45,10 +47,18 @@ fn build_cli() -> Command {
         .long("json")
         .action(ArgAction::SetTrue)
         .help("Print machine-readable JSON output");
+    let save_arg = Arg::new("save")
+        .long("save")
+        .action(ArgAction::SetTrue)
+        .help("Commit changes to keyboard flash via opcode 0x02 after verifying RAM");
+    let backup_arg = Arg::new("backup")
+        .long("backup")
+        .value_name("FILE")
+        .help("Export a JSON backup of current keymap and lighting before writing");
 
     Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Diagnostic CLI for the WOBKEY Rainy 75 RT (read-only protocol)")
+        .about("Diagnostic and configuration CLI for the WOBKEY Rainy 75 RT")
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(
@@ -83,14 +93,179 @@ fn build_cli() -> Command {
         .subcommand(
             Command::new("diagnose")
                 .about("Run step-by-step non-destructive connection and protocol diagnostics")
-                .arg(path_arg)
+                .arg(path_arg.clone())
                 .arg(
                     Arg::new("telemetry")
                         .long("telemetry")
                         .action(ArgAction::SetTrue)
                         .help("Send one heartbeat (0x00) to verify a live 0xFD telemetry frame"),
                 )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("keycodes")
+                .about("List supported Rainy 75 RT keycodes (offline)")
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("effects")
+                .about("List supported Rainy 75 RT dynamic lighting presets (offline)")
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("backup")
+                .about("Export a JSON backup of keymap and lighting configuration")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("out")
+                        .long("out")
+                        .value_name("FILE")
+                        .required(true)
+                        .help("Output path for the JSON backup file"),
+                ),
+        )
+        .subcommand(
+            Command::new("restore")
+                .about("Restore keymap and/or lighting from a JSON backup")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("in")
+                        .long("in")
+                        .value_name("FILE")
+                        .required(true)
+                        .help("Input path of a previously exported JSON backup"),
+                )
+                .arg(
+                    Arg::new("keymap-only")
+                        .long("keymap-only")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("lighting-only")
+                        .help("Restore only keymap layers"),
+                )
+                .arg(
+                    Arg::new("lighting-only")
+                        .long("lighting-only")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("keymap-only")
+                        .help("Restore only RGB lighting settings"),
+                )
+                .arg(save_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-key")
+                .about("Remap or clear one key in RAM with readback verification")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("layer")
+                        .long("layer")
+                        .value_parser(["main", "fn"])
+                        .default_value("main")
+                        .help("Target layer: main or fn"),
+                )
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .required(true)
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(
+                    Arg::new("code")
+                        .long("code")
+                        .value_parser(value_parser!(i16))
+                        .allow_hyphen_values(true)
+                        .conflicts_with("clear")
+                        .required_unless_present("clear")
+                        .help("Target 16-bit keycode (see `keycodes`)"),
+                )
+                .arg(
+                    Arg::new("clear")
+                        .long("clear")
+                        .action(ArgAction::SetTrue)
+                        .help("Clear binding to empty keycode 1000"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-lighting")
+                .about("Update global RGB lighting settings in RAM with readback verification")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("enabled")
+                        .long("enabled")
+                        .value_parser(["on", "off"])
+                        .help("Master backlight switch"),
+                )
+                .arg(
+                    Arg::new("effect")
+                        .long("effect")
+                        .value_parser(value_parser!(u8))
+                        .help("Dynamic effect option ID (see `effects`)"),
+                )
+                .arg(
+                    Arg::new("hue")
+                        .long("hue")
+                        .value_parser(value_parser!(u8))
+                        .help("Dynamic effect hue (0..255)"),
+                )
+                .arg(
+                    Arg::new("sat")
+                        .long("sat")
+                        .value_parser(value_parser!(u8))
+                        .help("Dynamic effect saturation (0..255)"),
+                )
+                .arg(
+                    Arg::new("brightness")
+                        .long("brightness")
+                        .value_parser(value_parser!(u8))
+                        .help("Backlight brightness (0..40; >10 warns on weak USB ports)"),
+                )
+                .arg(
+                    Arg::new("speed")
+                        .long("speed")
+                        .value_parser(value_parser!(u8))
+                        .help("Dynamic effect speed (0..255)"),
+                )
+                .arg(
+                    Arg::new("sleep")
+                        .long("sleep")
+                        .value_parser(value_parser!(u32))
+                        .help("Backlight sleep timeout in seconds (0, 60..1800)"),
+                )
+                .arg(
+                    Arg::new("caps")
+                        .long("caps")
+                        .value_parser(["on", "off"])
+                        .help("Caps Lock indicator lighting"),
+                )
+                .arg(
+                    Arg::new("fn-light")
+                        .long("fn-light")
+                        .value_parser(["on", "off"])
+                        .help("Fn layer indicator lighting"),
+                )
+                .arg(
+                    Arg::new("win-lock")
+                        .long("win-lock")
+                        .value_parser(["on", "off"])
+                        .help("Win Lock indicator lighting"),
+                )
+                .arg(
+                    Arg::new("tactile")
+                        .long("tactile")
+                        .value_parser(["on", "off"])
+                        .help("Tactile/reactive backlight toggle"),
+                )
+                .arg(backup_arg)
+                .arg(save_arg)
                 .arg(json_arg),
+        )
+        .subcommand(
+            Command::new("save")
+                .about("Commit current RAM settings to keyboard flash (opcode 0x02)")
+                .arg(path_arg),
         )
 }
 
@@ -119,6 +294,66 @@ fn main() -> ExitCode {
                 sub.get_flag("json"),
             );
         }
+        Some(("keycodes", sub)) => {
+            cmd_keycodes(sub.get_flag("json"));
+            Ok(())
+        }
+        Some(("effects", sub)) => {
+            cmd_effects(sub.get_flag("json"));
+            Ok(())
+        }
+        Some(("backup", sub)) => cmd_backup(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("out").expect("required"),
+        ),
+        Some(("restore", sub)) => cmd_restore(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("in").expect("required"),
+            BackupRestoreScope {
+                keymap: !sub.get_flag("lighting-only"),
+                lighting: !sub.get_flag("keymap-only"),
+            },
+            sub.get_flag("save"),
+        ),
+        Some(("set-key", sub)) => {
+            let layer = match sub.get_one::<String>("layer").map(String::as_str) {
+                Some("fn") => KeyLayer::Fn,
+                _ => KeyLayer::Main,
+            };
+            cmd_set_key(
+                sub.get_one::<String>("path").map(String::as_str),
+                layer,
+                *sub.get_one::<u8>("index").expect("required"),
+                if sub.get_flag("clear") {
+                    None
+                } else {
+                    sub.get_one::<i16>("code").copied()
+                },
+                sub.get_one::<String>("backup").map(String::as_str),
+                sub.get_flag("save"),
+                sub.get_flag("json"),
+            )
+        }
+        Some(("set-lighting", sub)) => cmd_set_lighting(
+            sub.get_one::<String>("path").map(String::as_str),
+            LightingGlobalUpdate {
+                enabled: parse_on_off(sub.get_one::<String>("enabled")),
+                effect_option_id: sub.get_one::<u8>("effect").copied(),
+                hue: sub.get_one::<u8>("hue").copied(),
+                saturation: sub.get_one::<u8>("sat").copied(),
+                brightness: sub.get_one::<u8>("brightness").copied(),
+                speed: sub.get_one::<u8>("speed").copied(),
+                caps_indicator: parse_on_off(sub.get_one::<String>("caps")),
+                fn_indicator: parse_on_off(sub.get_one::<String>("fn-light")),
+                win_lock_indicator: parse_on_off(sub.get_one::<String>("win-lock")),
+                tactile_light: parse_on_off(sub.get_one::<String>("tactile")),
+                sleep_timeout_secs: sub.get_one::<u32>("sleep").copied(),
+            },
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("save", sub)) => cmd_save(sub.get_one::<String>("path").map(String::as_str)),
         _ => unreachable!("subcommand_required is set"),
     };
 
@@ -132,6 +367,181 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn parse_on_off(value: Option<&String>) -> Option<bool> {
+    value.map(|v| v == "on")
+}
+
+fn cmd_keycodes(as_json: bool) {
+    let list = supported_keycodes();
+    if as_json {
+        print_json(&list);
+        return;
+    }
+    println!("{:>6}  {:<18} Category", "Code", "Label");
+    for item in list {
+        println!("{:>6}  {:<18} {:?}", item.code, item.label, item.category);
+    }
+}
+
+fn cmd_effects(as_json: bool) {
+    let list = dynamic_effect_presets();
+    if as_json {
+        print_json(&list);
+        return;
+    }
+    println!("{:>6}  {:>6}  Name", "Option", "Raw");
+    for item in list {
+        println!(
+            "{:>6}  0x{:04X}  {}",
+            item.option_id, item.raw_byte, item.name
+        );
+    }
+}
+
+fn write_backup_file(path: &str, backup: &ConfigBackup) -> Result<(), Error> {
+    let json = serde_json::to_string_pretty(backup)
+        .map_err(|err| Error::Transport(format!("failed to serialize backup: {err}")))?;
+    fs::write(path, json)
+        .map_err(|err| Error::Transport(format!("failed to write backup '{path}': {err}")))
+}
+
+fn cmd_backup(hid_path: Option<&str>, out_path: &str) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let backup = client.export_backup()?;
+    client.disconnect();
+    write_backup_file(out_path, &backup)?;
+    println!(
+        "Backup saved to {out_path} (firmware {}, profile #{} '{}').",
+        backup.firmware_display,
+        backup.active_profile_index + 1,
+        backup.active_profile_name
+    );
+    Ok(())
+}
+
+fn cmd_restore(
+    hid_path: Option<&str>,
+    in_path: &str,
+    scope: BackupRestoreScope,
+    save: bool,
+) -> Result<(), Error> {
+    let content = fs::read_to_string(in_path)
+        .map_err(|err| Error::InvalidParameter(format!("failed to read '{in_path}': {err}")))?;
+    let backup: ConfigBackup = serde_json::from_str(&content)
+        .map_err(|err| Error::InvalidParameter(format!("invalid backup JSON: {err}")))?;
+    backup.validate()?;
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let _snapshot = client.restore_backup(&backup, scope, save)?;
+    client.disconnect();
+
+    println!(
+        "Restored backup from {in_path} (keymap={}, lighting={}, saved_to_flash={save}).",
+        scope.keymap, scope.lighting
+    );
+    Ok(())
+}
+
+fn cmd_set_key(
+    hid_path: Option<&str>,
+    layer: KeyLayer,
+    index: u8,
+    code: Option<i16>,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let keymap = match code {
+        Some(keycode) => client.set_key_mapping(layer, index, keycode)?,
+        None => client.clear_key_mapping(layer, index)?,
+    };
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    let updated = &keymap.keys[usize::from(index)];
+    if as_json {
+        print_json(updated);
+        return Ok(());
+    }
+
+    let (label, raw) = match layer {
+        KeyLayer::Main => (&updated.main_label, updated.main_code),
+        KeyLayer::Fn => (&updated.fn_label, updated.fn_code),
+    };
+    println!(
+        "Updated key #{index} on {layer:?} layer -> {label} ({raw}) [{}].",
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_set_lighting(
+    hid_path: Option<&str>,
+    update: LightingGlobalUpdate,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    if update == LightingGlobalUpdate::default() {
+        return Err(Error::InvalidParameter(
+            "specify at least one lighting option to update".to_owned(),
+        ));
+    }
+    if let Some(val) = update.brightness
+        && val > BRIGHTNESS_WARN_THRESHOLD
+    {
+        eprintln!(
+            "warning: brightness {val} exceeds {BRIGHTNESS_WARN_THRESHOLD}; weak USB ports may become unstable"
+        );
+    }
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let lighting = client.apply_lighting_global_update(&update)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&lighting);
+        return Ok(());
+    }
+
+    println!(
+        "Updated lighting: {} | {} | H={} S={} V={}/40 Spd={} | Sleep={}s [{}].",
+        on_off(lighting.enabled),
+        lighting.effect.name,
+        lighting.hue,
+        lighting.saturation,
+        lighting.brightness,
+        lighting.speed,
+        lighting.sleep_timeout_secs,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_save(hid_path: Option<&str>) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    client.save_to_flash()?;
+    client.disconnect();
+    println!("Saved current RAM configuration to keyboard flash.");
+    Ok(())
 }
 
 fn cmd_detect(as_json: bool) -> Result<(), Error> {

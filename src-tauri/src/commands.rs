@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use rainy75rt_core::{
-    DetectedDevice, DeviceSnapshot, DeviceSummary, Error, Rainy75RtClient, enumerate_devices,
+    BackupRestoreScope, ConfigBackup, DetectedDevice, DeviceSnapshot, DeviceSummary,
+    DynamicEffectPreset, Error, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig,
+    LightingGlobalUpdate, PerKeyLightingUpdate, Rainy75RtClient, dynamic_effect_presets,
+    enumerate_devices, supported_keycodes,
 };
 use tauri::State;
 
@@ -17,10 +20,44 @@ where
         .map_err(|err| IpcError::internal(format!("background HID task failed: {err}")))?
 }
 
+fn with_connected_session<T, F>(
+    session_lock: &Arc<std::sync::Mutex<Option<ConnectedSession>>>,
+    op: F,
+) -> Result<T, IpcError>
+where
+    F: FnOnce(&mut ConnectedSession) -> Result<T, Error>,
+{
+    let mut guard = session_lock
+        .lock()
+        .map_err(|_| IpcError::internal("session lock poisoned"))?;
+    let active = guard.as_mut().ok_or(Error::NotConnected)?;
+    match op(active) {
+        Ok(value) => Ok(value),
+        Err(err) => {
+            if !active.client.is_connected() {
+                *guard = None;
+            }
+            Err(IpcError::from(err))
+        }
+    }
+}
+
 /// Enumerates connected Rainy 75 RT vendor HID interfaces.
 #[tauri::command]
 pub async fn detect_devices() -> Result<Vec<DetectedDevice>, IpcError> {
     run_blocking(|| enumerate_devices().map_err(IpcError::from)).await
+}
+
+/// Returns the static Rainy 75 RT keycode catalog for the key picker.
+#[tauri::command]
+pub fn get_supported_keycodes() -> Vec<KeycodeInfo> {
+    supported_keycodes().to_vec()
+}
+
+/// Returns the 20 supported dynamic RGB effect presets for Rainy 75 RT.
+#[tauri::command]
+pub fn get_dynamic_effects() -> Vec<DynamicEffectPreset> {
+    dynamic_effect_presets().to_vec()
 }
 
 /// Connects to a Rainy 75 RT interface (optionally by explicit path) and reads basic device info.
@@ -106,61 +143,137 @@ pub async fn get_connection_status(
 pub async fn get_device_info(state: State<'_, AppState>) -> Result<DeviceSummary, IpcError> {
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
-        let mut guard = session_lock
-            .lock()
-            .map_err(|_| IpcError::internal("session lock poisoned"))?;
-
-        let active = guard.as_mut().ok_or(Error::NotConnected)?;
-        let device = active.device.clone();
-        match active.client.read_device_summary(device) {
-            Ok(summary) => {
-                active.summary = Some(summary.clone());
-                Ok(summary)
-            }
-            Err(err) => {
-                if !active.client.is_connected() {
-                    *guard = None;
-                }
-                Err(IpcError::from(err))
-            }
-        }
+        with_connected_session(&session_lock, |active| {
+            let device = active.device.clone();
+            let summary = active.client.read_device_summary(device)?;
+            active.summary = Some(summary.clone());
+            Ok(summary)
+        })
     })
     .await
 }
 
-/// Reads the full confirmed read-only configuration snapshot from the connected keyboard.
+/// Reads the full confirmed configuration snapshot from the connected keyboard.
 #[tauri::command]
 pub async fn read_device_config(state: State<'_, AppState>) -> Result<DeviceSnapshot, IpcError> {
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
-        let mut guard = session_lock
-            .lock()
-            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        with_connected_session(&session_lock, |active| {
+            let snapshot = active.client.read_full_snapshot()?;
+            let active_profile_name = snapshot
+                .profiles
+                .profiles
+                .get(usize::from(snapshot.profiles.active_index))
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            active.summary = Some(DeviceSummary {
+                device: active.device.clone(),
+                firmware: snapshot.firmware.clone(),
+                active_profile_index: snapshot.profiles.active_index,
+                active_profile_name,
+            });
+            Ok(snapshot)
+        })
+    })
+    .await
+}
 
-        let active = guard.as_mut().ok_or(Error::NotConnected)?;
-        match active.client.read_full_snapshot() {
-            Ok(snapshot) => {
-                let active_profile_name = snapshot
-                    .profiles
-                    .profiles
-                    .get(usize::from(snapshot.profiles.active_index))
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                active.summary = Some(DeviceSummary {
-                    device: active.device.clone(),
-                    firmware: snapshot.firmware.clone(),
-                    active_profile_index: snapshot.profiles.active_index,
-                    active_profile_name,
-                });
-                Ok(snapshot)
-            }
-            Err(err) => {
-                if !active.client.is_connected() {
-                    *guard = None;
-                }
-                Err(IpcError::from(err))
-            }
-        }
+/// Remaps one key in RAM on `layer` with fixed-key enforcement and readback verification.
+#[tauri::command]
+pub async fn set_key_mapping(
+    state: State<'_, AppState>,
+    layer: KeyLayer,
+    key_index: u8,
+    keycode: i16,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.set_key_mapping(layer, key_index, keycode)
+        })
+    })
+    .await
+}
+
+/// Clears one key binding to empty (`1000`) in RAM with readback verification.
+#[tauri::command]
+pub async fn clear_key_mapping(
+    state: State<'_, AppState>,
+    layer: KeyLayer,
+    key_index: u8,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.clear_key_mapping(layer, key_index)
+        })
+    })
+    .await
+}
+
+/// Applies validated global RGB lighting updates in RAM with readback verification.
+#[tauri::command]
+pub async fn update_lighting_global(
+    state: State<'_, AppState>,
+    update: LightingGlobalUpdate,
+) -> Result<LightingConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.apply_lighting_global_update(&update)
+        })
+    })
+    .await
+}
+
+/// Updates per-key RGB color and static/dynamic mode for selected keys with readback verification.
+#[tauri::command]
+pub async fn update_per_key_lighting(
+    state: State<'_, AppState>,
+    updates: Vec<PerKeyLightingUpdate>,
+) -> Result<LightingConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.update_per_key_lighting(&updates)
+        })
+    })
+    .await
+}
+
+/// Persists current RAM changes to keyboard flash via opcode `0x02`.
+#[tauri::command]
+pub async fn save_to_flash(state: State<'_, AppState>) -> Result<(), IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| active.client.save_to_flash())
+    })
+    .await
+}
+
+/// Exports a lossless JSON backup of current keymap and lighting regions.
+#[tauri::command]
+pub async fn export_config_backup(state: State<'_, AppState>) -> Result<ConfigBackup, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| active.client.export_backup())
+    })
+    .await
+}
+
+/// Restores validated backup regions with readback verification and optional flash save.
+#[tauri::command]
+pub async fn restore_config_backup(
+    state: State<'_, AppState>,
+    backup: ConfigBackup,
+    scope: BackupRestoreScope,
+    save: bool,
+) -> Result<DeviceSnapshot, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.restore_backup(&backup, scope, save)
+        })
     })
     .await
 }

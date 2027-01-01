@@ -110,34 +110,40 @@ hardware.
 
 ---
 
-## Phase 3 — Safe Write Foundation & Basic Configuration
+## Phase 3 — Safe Write Foundation & Basic Configuration (Complete on Linux)
 
 **Priority:** P1 | **Dependencies:** Phase 2 + explicit user consent for controlled write testing
 
 ### Tasks
 
-- [ ] **Hardware verification gate (requires user approval)**:
-  - Take full read-only configuration backup first.
-  - Perform single reversible write test (e.g., toggle a harmless RAM-only
-    setting such as brightness or hue, verify ack frame type `0x01`/`0x04`,
-    verify readback, restore original value).
-  - Verify `0x02` Save to flash semantics and power-cycle persistence.
-- [ ] Implement `0x03` write encoder with CRC-16/MODBUS and `0x02` save command — `F-KEY-13`, `F-SYS-01`
-- [ ] Implement key remapping (Main & Fn layers, right-click clear, `FnFixedKeys` guard, keycode pickers for Basic/Extended/Functional/RT-Other) — `F-KEY-01`..`F-KEY-10`, `F-KEY-14`
-- [ ] Implement RGB lighting controls (master toggle, brightness 0–40 with >10 warning, 20 dynamic presets, H/S/speed, tactile light, Caps/Fn/WinLock indicators, sleep timer, per-key static/dynamic RGB with 85-LED mapping and readback verify) — `F-RGB-01`..`F-RGB-14`, `F-RGB-18`, `F-RGB-19`
-- [ ] Implement automatic pre-write backup and one-click restore in core & CLI
+- [x] **Hardware verification gate (completed with user approval)**:
+  - Took full 24-region baseline backup before sending any write.
+  - Executed reversible 1-byte RAM write on `light_h` (`0x80080B79`, `144 -> 145 -> 144`): confirmed exact 5-byte ack `BE 03 05 00 ED` (no CRC) and immediate `0x04` readback.
+  - Confirmed `0x02` Save (`BE 02 05 00 ED`) emits no HID ack frame on firmware `v0.0.43` (matching legacy `toSave()` ignoring the transport return value); verified idempotent save with 0 diffs across all 24 regions. (Cold power-cycle persistence test of a mutated save remains optional manual verification.)
+- [x] Implement `0x03` write encoder with CRC-16/MODBUS, `BE 03 05 00 ED` ack decoding, mandatory readback verification, and single-shot `0x02` save with liveness check — `F-KEY-13`, `F-SYS-01`
+- [x] Implement key remapping (Main & Fn layers, right-click clear, `FnFixedKeys` guard, 150-code Rainy 75 RT keycode catalog across Basic/Extended/System/Keyboard/RT-Other) — `F-KEY-01`..`F-KEY-10`, `F-KEY-14`
+- [x] Implement RGB lighting controls (master toggle, brightness 0–40 with >10 confirmation warning, 20 dynamic presets, H/S/speed, tactile light, Caps/Fn/WinLock indicators, sleep timer, per-key static/dynamic RGB with 81->85 serpentine + 5-LED Spacebar mapping and readback verify) — `F-RGB-01`..`F-RGB-14`, `F-RGB-18`, `F-RGB-19`
+- [x] Implement lossless open JSON (`schemaVersion: 1`) pre-write backup and selective restore in core, CLI, Tauri IPC, and UI — `F-IO-01`, `F-IO-02`
 
-### Technical Risks
+### Technical Risks & Observed Quirks
 
-- Unknown write acknowledgement opcode (`0x01` vs `0x04`) could cause false
-  timeouts if hardcoded prematurely.
-- USB power draw instability at brightness > 10 (must preserve confirmation
-  warning `F-RGB-14`).
+- USB power draw instability at brightness > 10 (mitigated with UI confirmation
+  banner and CLI stderr warning — `F-RGB-14`).
+- Immediately after a multi-region write burst (`restore_backup`), firmware
+  `v0.0.43` may ignore the first `0x00` heartbeat; mitigated by adding retries
+  to `Rainy75RtClient::sample_telemetry()`.
+- Cold power-cycle persistence of a mutated `0x02` save has not been physically
+  power-cycled yet.
+
+### Hardware Verification
+
+- Opt-in hardware test (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`) verified reversible RAM round-trips for global lighting, single-key Main remap + `FnFixedKeys` guard, per-key serpentine + 5-LED Spacebar RGB, full backup restore (0 diffs), and heartbeat telemetry on Linux x86_64.
+- Live CLI `backup` verified 0 diffs across all 7 writable regions vs. pre-Phase-3 baseline.
 
 ### Exit Criteria
 
-- Round-trip keymap and RGB edits verified on hardware with automatic readback
-  verification and lossless restore to original settings.
+- Round-trip keymap and RGB edits verified on Linux hardware with automatic
+  readback verification and lossless restore to original settings.
 
 ---
 

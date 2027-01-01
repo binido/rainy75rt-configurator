@@ -1,10 +1,19 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
+  BackupRestoreScope,
+  ConfigBackup,
   ConnectionStatus,
   DetectedDevice,
   DeviceSnapshot,
   DeviceSummary,
+  DynamicEffectPreset,
   IpcError,
+  KeyLayer,
+  KeycodeInfo,
+  KeymapConfig,
+  LightingConfig,
+  LightingGlobalUpdate,
+  PerKeyLightingUpdate,
 } from "./types.js";
 
 export function isDesktopRuntime(): boolean {
@@ -51,6 +60,16 @@ export async function detectDevices(): Promise<DetectedDevice[]> {
   return invoke<DetectedDevice[]>("detect_devices");
 }
 
+export async function getSupportedKeycodes(): Promise<KeycodeInfo[]> {
+  requireDesktop();
+  return invoke<KeycodeInfo[]>("get_supported_keycodes");
+}
+
+export async function getDynamicEffects(): Promise<DynamicEffectPreset[]> {
+  requireDesktop();
+  return invoke<DynamicEffectPreset[]>("get_dynamic_effects");
+}
+
 export async function connectDevice(path?: string): Promise<ConnectionStatus> {
   requireDesktop();
   return invoke<ConnectionStatus>("connect_device", { path: path ?? null });
@@ -74,4 +93,58 @@ export async function getDeviceInfo(): Promise<DeviceSummary> {
 export async function readDeviceConfig(): Promise<DeviceSnapshot> {
   requireDesktop();
   return invoke<DeviceSnapshot>("read_device_config");
+}
+
+export async function setKeyMapping(
+  layer: KeyLayer,
+  keyIndex: number,
+  keycode: number,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("set_key_mapping", { layer, keyIndex, keycode });
+}
+
+export async function clearKeyMapping(
+  layer: KeyLayer,
+  keyIndex: number,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("clear_key_mapping", { layer, keyIndex });
+}
+
+export async function updateLightingGlobal(
+  update: LightingGlobalUpdate,
+): Promise<LightingConfig> {
+  requireDesktop();
+  return invoke<LightingConfig>("update_lighting_global", { update });
+}
+
+export async function updatePerKeyLighting(
+  updates: PerKeyLightingUpdate[],
+): Promise<LightingConfig> {
+  requireDesktop();
+  return invoke<LightingConfig>("update_per_key_lighting", { updates });
+}
+
+export async function saveToFlash(): Promise<void> {
+  requireDesktop();
+  return invoke<void>("save_to_flash");
+}
+
+export async function exportConfigBackup(): Promise<ConfigBackup> {
+  requireDesktop();
+  return invoke<ConfigBackup>("export_config_backup");
+}
+
+export async function restoreConfigBackup(
+  backup: ConfigBackup,
+  scope: BackupRestoreScope,
+  save: boolean,
+): Promise<DeviceSnapshot> {
+  requireDesktop();
+  return invoke<DeviceSnapshot>("restore_config_backup", {
+    backup,
+    scope,
+    save,
+  });
 }

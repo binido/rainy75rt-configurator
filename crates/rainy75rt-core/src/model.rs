@@ -311,6 +311,49 @@ pub struct DeviceSummary {
     pub active_profile_name: String,
 }
 
+/// Remappable keyboard layer on Rainy 75 RT (`0` main, `1` Fn).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyLayer {
+    Main,
+    Fn,
+}
+
+/// Static descriptor for one of the 20 built-in dynamic RGB presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicEffectPreset {
+    pub option_id: u8,
+    pub raw_byte: u8,
+    pub name: &'static str,
+}
+
+/// Partial update applied to global RGB lighting settings in RAM.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightingGlobalUpdate {
+    pub enabled: Option<bool>,
+    pub effect_option_id: Option<u8>,
+    pub hue: Option<u8>,
+    pub saturation: Option<u8>,
+    pub brightness: Option<u8>,
+    pub speed: Option<u8>,
+    pub caps_indicator: Option<bool>,
+    pub fn_indicator: Option<bool>,
+    pub win_lock_indicator: Option<bool>,
+    pub tactile_light: Option<bool>,
+    pub sleep_timeout_secs: Option<u32>,
+}
+
+/// Per-key lighting mutation applied to selected logical key indices (`0..81`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerKeyLightingUpdate {
+    pub key_index: u8,
+    pub mode: LedMode,
+    pub color: RgbColor,
+}
+
 /// Full read-only configuration snapshot read from the connected Rainy 75 RT.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

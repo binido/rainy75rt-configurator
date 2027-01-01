@@ -48,6 +48,7 @@ table[1] = `0xC0C1`, table[2] = `0xC181`; both implementations return
 | Read response `0x04`                                                     | bytes `0 .. plen-4` (`plen-3` bytes)                         | `plen-3`, `plen-2`, `0xED` at `plen-1`                   | little-endian |
 | Telemetry `0xFD` (1001)                                                  | bytes `0 .. 997` (998 bytes)                                 | `998` (low), `999` (high), `0xED` at `1000`              | little-endian |
 | Telemetry `0xFD` (979)                                                   | bytes `0 .. 975` (976 bytes)                                 | `976`, `977`, `0xED` at `978`                            | little-endian |
+| Write acknowledgement `0x03` (`BE 03 05 00 ED`)                          | **none** (5-byte short ack, Confirmed)                       | —                                                        | —             |
 | Read request `0x04`                                                      | **none** (no CRC in outgoing read command)                   | —                                                        | —             |
 | Short control frames (`00`,`02`,`1D`,`74`,`C0`,`EE`,`EF`,`FC`,`FE`,`FF`) | **none**                                                     | —                                                        | —             |
 
@@ -146,9 +147,20 @@ Remaining 23 bytes: 00
 - First raw ADC values of one frame: `30477, 30682, 30707, ...`; heights:
   `0, 0, 5, ...` µm.
 
-### 8. Computed write example (not sent)
+### 8. Write request vectors (Confirmed in Phase 3)
 
-To illustrate outgoing write framing, writing keycode 41 (decimal; 2-byte little-endian value `29 00`) to `key_map` index 0 (`0x80080144`):
+Live verified `light_h` (`0x80080B79`, 1 byte) writes on firmware v0.0.43:
+
+```
+Set hue 145 (0x91): be 03 0e 00 79 0b 08 80 00 01 91 39 20 ed  (+1010 zero bytes)
+Restore hue 144   : be 03 0e 00 79 0b 08 80 00 01 90 f8 e0 ed  (+1010 zero bytes)
+Ack (both writes) : be 03 05 00 ed                             (+1019 zero bytes, no CRC)
+```
+
+- Set hue CRC over `be030e00790b0880000191` = **`0x2039`**, stored `39 20` LE.
+- Restore hue CRC over `be030e00790b0880000190` = **`0xE0F8`**, stored `F8 E0` LE.
+
+2-byte keymap write vector (`key_map` index 0, `0x80080144`, keycode `41` = `29 00`):
 
 ```
 be 03 0f 00 44 01 08 80 00 02 29 00 5b 5a ed
@@ -157,7 +169,6 @@ be 03 0f 00 44 01 08 80 00 02 29 00 5b 5a ed
 - plen = `0x000F` = 15 = 13 + 2
 - CRC over first 12 bytes `be030f004401088000022900` = **`0x5A5B`**, stored
   `5B 5A` little-endian, `ed` at index 14.
-- This packet was **not transmitted** (derived from documented framing).
 
 ### 9. Read request examples (no CRC)
 

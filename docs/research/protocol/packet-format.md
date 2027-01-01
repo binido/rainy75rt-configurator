@@ -36,7 +36,7 @@ bytes:  BE   04   0B   00  a0   a1   a2   a3   lh   ll    ED
 
 No checksum is present in read requests; the device responds regardless.
 
-### Write (`0x03`) — Documented (not sent)
+### Write (`0x03`) — Confirmed
 
 Logical frame: **`13 + a` bytes**, where `a` = data length, zero-padded to
 1024 for transmission.
@@ -54,35 +54,50 @@ bytes:  BE  03  plLo plHi  addrLE  lenHi lenLo  data[0..a-1]  crcLo  crcHi   ED
   `a` data bytes = `plen - 3` bytes; stored little-endian at `plen-3` (low)
   and `plen-2` (high).
 - `ED` at `plen-1`.
-- Example (computed, not sent): write keycode `41` (2 bytes `29 00`) at
-  `0x80080144`:
-  `be 03 0f 00 44 01 08 80 00 02 29 00 5b 5a ed` (CRC `0x5A5B`, stored `5B 5A`)
-  followed by zeros to 1024.
-- Write acknowledgement frame shape was not observed (writes are prohibited in
-  read-only research). The app's `writeData` only requires that some response
-  arrives; the shared read parser accepts response types `0x01` or `0x04`, so
-  the write ack may be type `0x01` or another `0x04` frame (Unknown).
+- Confirmed live examples (firmware v0.0.43, 2027-01-01):
+  - Write `light_h` (`0x80080B79`) = `145` (`0x91`):
+    `be 03 0e 00 79 0b 08 80 00 01 91 39 20 ed` (CRC `0x2039`, stored `39 20`),
+    padded with zeros to 1024 bytes.
+  - Restore `light_h` (`0x80080B79`) = `144` (`0x90`):
+    `be 03 0e 00 79 0b 08 80 00 01 90 f8 e0 ed` (CRC `0xE0F8`, stored `F8 E0`),
+    padded with zeros to 1024 bytes.
+- Confirmed write acknowledgement: the keyboard responds with a 5-byte short
+  ack frame `BE 03 05 00 ED` zero-padded to 1024 bytes (no CRC). RAM updates
+  immediately and is readable back via `0x04`.
 
-### Short control/command frames — Documented (except heartbeat)
+### Short control/command frames — Documented (except heartbeat and save)
 
 Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 (`reportSize = 1024`).
 
-| Command                      | Logical frame (bytes) | Notes                                         |
-| ---------------------------- | --------------------- | --------------------------------------------- |
-| Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst |
-| Save `0x02`                  | `BE 02 05 00 ED`      | timeout 200 ms                                |
-| Firmware status `0x74`       | `BE 74 05 00 ED`      | timeout 200 ms                                |
-| Serial `0x1D`                | `BE 1D 05 00 ED`      | timeout 100 ms                                |
-| Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                       |
-| Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                       |
-| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | timeout 500 ms; `cfg` = 0..3                  |
-| Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                     |
-| Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                     |
-| Reboot `0xFF`                | `BE FF 05 00 ED`      | —                                             |
-| Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`         |
+| Command                      | Logical frame (bytes) | Notes                                                                                                        |
+| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst                                                                |
+| Save `0x02`                  | `BE 02 05 00 ED`      | Confirmed on v0.0.43: emits **no** HID ack frame; legacy `toSave()` ignores `send()` return and returns true |
+| Firmware status `0x74`       | `BE 74 05 00 ED`      | timeout 200 ms                                                                                               |
+| Serial `0x1D`                | `BE 1D 05 00 ED`      | timeout 100 ms                                                                                               |
+| Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                                                                                      |
+| Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                                                                                      |
+| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | timeout 500 ms; `cfg` = 0..3                                                                                 |
+| Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                                                                                    |
+| Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                                                                                    |
+| Reboot `0xFF`                | `BE FF 05 00 ED`      | —                                                                                                            |
+| Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`                                                                        |
 
 ## Device → host frames
+
+### Write acknowledgement (`0x03`) — Confirmed
+
+Logical frame length `plen = 5`, no CRC, zero-padded to 1024 bytes:
+
+```
+offset:  0   1   2   3   4
+bytes:  BE  03  05  00  ED  (+1019 zero bytes)
+```
+
+- Confirmed on physical Rainy 75 RT (v0.0.43) for single-byte, 2-byte keymap,
+  85-byte LED mode, and 255-byte per-key RGB writes.
+- Bytes `5..1023` are all zero (`nonzero_tail_count = 0`).
 
 ### Read response (`0x04`) — Confirmed on 25 addresses
 

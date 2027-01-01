@@ -1,14 +1,21 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::backup::{BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup};
 use crate::client::{ClientConfig, Rainy75RtClient};
 use crate::error::{Error, TransportError};
-use crate::model::{BindMode, DynamicEffect, KeyMode, LedMode, RgbColor, SwitchType};
+use crate::keycodes::{is_supported_keycode, supported_keycodes};
+use crate::model::{
+    BindMode, DynamicEffect, KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, RgbColor,
+    SwitchType,
+};
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
     InboundFrame, decode_input_report, encode_heartbeat_request, encode_read_request,
+    encode_save_request, encode_write_request,
 };
 use crate::protocol::memory::{
+    ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE, ADDR_LIGHT_SLEEP_TIME, ADDR_RGB_ENABLE,
     REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE, REGION_CURRENT_CONFIG, REGION_FIRMWARE_VERSION,
     REGION_KEY_BIND_MODE, REGION_KEY_BODY, REGION_KEY_BOTTOM_DEAD, REGION_KEY_CONFIG_NAME,
     REGION_KEY_DYNAMIC, REGION_KEY_MAP, REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN,
@@ -17,11 +24,12 @@ use crate::protocol::memory::{
     REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT, REGION_TOP_VALUE,
     decode_calibration_config, decode_firmware_version, decode_keymap_config,
     decode_lighting_config, decode_performance_config, decode_profile_state, decode_switch_bodies,
-    primary_led_for_key,
+    encode_per_key_lighting, key_slot_address, primary_led_for_key,
 };
 use crate::protocol::{
-    FRAME_END, FRAME_START, KEY_COUNT, LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ,
-    OPCODE_TELEMETRY, REPORT_SIZE, TELEMETRY_1001_LEN,
+    FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_EMPTY, LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ,
+    OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, TELEMETRY_1001_LEN,
+    VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -87,6 +95,8 @@ impl HidTransport for MockTransport {
 fn fast_config() -> ClientConfig {
     ClientConfig {
         read_timeout: Duration::from_millis(25),
+        write_timeout: Duration::from_millis(25),
+        save_settle_delay: Duration::ZERO,
         telemetry_timeout: Duration::from_millis(25),
         max_attempts: 3,
         retry_delay: Duration::ZERO,
@@ -105,6 +115,16 @@ fn build_read_response(address: u32, payload: &[u8]) -> [u8; REPORT_SIZE] {
     let crc = crc16_modbus(&report[..plen - 3]);
     report[plen - 3..plen - 1].copy_from_slice(&crc.to_le_bytes());
     report[plen - 1] = FRAME_END;
+    report
+}
+
+fn build_short_ack(opcode: u8) -> [u8; REPORT_SIZE] {
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = opcode;
+    report[2] = 0x05;
+    report[3] = 0x00;
+    report[4] = FRAME_END;
     report
 }
 
@@ -185,7 +205,7 @@ fn crc16_modbus_matches_standard_and_hardware_vectors() {
     }
 }
 
-/// Read and heartbeat encoders produce exact wire bytes zero-padded to 1024 bytes.
+/// Read, write, save, and heartbeat encoders produce exact wire bytes zero-padded to 1024 bytes.
 #[test]
 fn frame_encoders_match_confirmed_wire_format() {
     let fw_req = encode_read_request(REGION_FIRMWARE_VERSION.address, 4).unwrap();
@@ -205,14 +225,28 @@ fn frame_encoders_match_confirmed_wire_format() {
         ]
     );
 
+    let write_req = encode_write_request(REGION_KEY_MAP.address, &[0x29, 0x00]).unwrap();
+    assert_eq!(
+        &write_req[..15],
+        &[
+            0xBE, 0x03, 0x0F, 0x00, 0x44, 0x01, 0x08, 0x80, 0x00, 0x02, 0x29, 0x00, 0x5B, 0x5A,
+            0xED
+        ]
+    );
+    assert!(write_req[15..].iter().all(|&b| b == 0));
+
+    let save_req = encode_save_request();
+    assert_eq!(&save_req[..5], &[0xBE, 0x02, 0x05, 0x00, 0xED]);
+    assert!(save_req[5..].iter().all(|&b| b == 0));
+
     let hb_req = encode_heartbeat_request();
     assert_eq!(&hb_req[..5], &[0xBE, 0x00, 0x05, 0x00, 0xED]);
     assert!(hb_req[5..].iter().all(|&b| b == 0));
 }
 
-/// Read encoder rejects zero or oversized payload lengths.
+/// Read and write encoders reject empty or oversized payload lengths.
 #[test]
-fn read_encoder_rejects_invalid_lengths() {
+fn frame_encoders_reject_invalid_lengths() {
     assert!(matches!(
         encode_read_request(REGION_FIRMWARE_VERSION.address, 0),
         Err(Error::InvalidParameter(_))
@@ -221,9 +255,17 @@ fn read_encoder_rejects_invalid_lengths() {
         encode_read_request(REGION_FIRMWARE_VERSION.address, 1012),
         Err(Error::InvalidParameter(_))
     ));
+    assert!(matches!(
+        encode_write_request(ADDR_LIGHT_HUE, &[]),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        encode_write_request(ADDR_LIGHT_HUE, &[0u8; 1012]),
+        Err(Error::InvalidParameter(_))
+    ));
 }
 
-/// Decoder accepts valid read response, telemetry, and config-change reports.
+/// Decoder accepts valid read response, write/save ack, telemetry, and config-change reports.
 #[test]
 fn decode_input_report_accepts_valid_frames() {
     let read_report = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
@@ -234,6 +276,15 @@ fn decode_input_report_accepts_valid_frames() {
             address: 0x8007_01E8,
             payload: vec![43, 0, 0, 0],
         })
+    );
+
+    assert_eq!(
+        decode_input_report(&build_short_ack(OPCODE_WRITE)),
+        Ok(InboundFrame::WriteAck)
+    );
+    assert_eq!(
+        decode_input_report(&build_short_ack(OPCODE_SAVE)),
+        Ok(InboundFrame::SaveAck)
     );
 
     let telem_report = build_telemetry_report(30_000, 10);
@@ -275,6 +326,13 @@ fn decode_input_report_rejects_malformed_and_corrupt_frames() {
     bad_end[16] = 0x00;
     assert!(matches!(
         decode_input_report(&bad_end),
+        Err(Error::InvalidFrame(_))
+    ));
+
+    let mut bad_write_ack = build_short_ack(OPCODE_WRITE);
+    bad_write_ack[4] = 0x00;
+    assert!(matches!(
+        decode_input_report(&bad_write_ack),
         Err(Error::InvalidFrame(_))
     ));
 
@@ -392,6 +450,273 @@ fn client_samples_heartbeat_telemetry() {
     let frame = client.sample_telemetry().unwrap();
     assert_eq!(frame.raw_adc[0], 30_500);
     assert_eq!(frame.heights_um[0], 12);
+}
+
+/// Keymap writes enforce FnFixedKeys, reject absent macro codes, and verify readback.
+#[test]
+fn key_mapping_writes_enforce_guards_and_verify_readback() {
+    assert!(!is_supported_keycode(151)); // macro M1 absent on RT
+    assert!(!is_supported_keycode(325)); // board LED absent on RT
+    assert!(supported_keycodes().len() > 140);
+
+    // Fixed Fn key index 0 (Esc) is rejected before any HID write.
+    assert!(matches!(
+        key_slot_address(KeyLayer::Fn, 0),
+        Err(Error::InvalidParameter(_))
+    ));
+    // Main layer index 0 is allowed.
+    assert_eq!(
+        key_slot_address(KeyLayer::Main, 0).unwrap(),
+        REGION_KEY_MAP.address
+    );
+
+    let u16_fill =
+        |val: i16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+    let target_addr = REGION_KEY_MAP_FN.address + 3 * 2; // F3 on Fn layer (index 3)
+    let encoded_vol_up = 201i16.to_le_bytes();
+    let mut fn_updated = u16_fill(KEYCODE_EMPTY);
+    fn_updated[6..8].copy_from_slice(&encoded_vol_up);
+
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_telemetry_report(30_400, 0))), // interleaved telemetry skipped
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(target_addr, &encoded_vol_up))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP.address,
+            &u16_fill(41),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_FN.address,
+            &fn_updated,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_COVER.address,
+            &u16_fill(KEYCODE_EMPTY),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BIND_MODE.address,
+            &[0u8; KEY_COUNT],
+        ))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    assert!(matches!(
+        client.set_key_mapping(KeyLayer::Fn, 0, 201),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        client.set_key_mapping(KeyLayer::Main, 3, 151),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let km = client.set_key_mapping(KeyLayer::Fn, 3, 201).unwrap();
+    assert_eq!(km.keys[3].fn_code, 201);
+    assert_eq!(km.keys[3].fn_label, "Vol+");
+}
+
+/// Global lighting updates validate bounds before writing and verify each written field.
+#[test]
+fn lighting_global_update_validates_bounds_and_verifies_readback() {
+    let transport = MockTransport::new(vec![
+        // enabled
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_RGB_ENABLE, &[1]))),
+        // effect option 21 -> raw 85
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_LIGHT_MODE, &[85]))),
+        // hue 120
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_LIGHT_HUE, &[120]))),
+        // brightness 10
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_LIGHT_BRIGHTNESS, &[10]))),
+        // sleep timeout 300s
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            ADDR_LIGHT_SLEEP_TIME,
+            &300u32.to_le_bytes(),
+        ))),
+        // Final read_lighting_config()
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB.address,
+            &[0xFFu8; LED_COUNT * 3],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB_MODE.address,
+            &[0u8; LED_COUNT],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_RGB_PUBLIC.address,
+            &[1, 1, 1, 1, 0x2C, 0x01, 0, 0, 1],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_DYNAMIC.address,
+            &[85, 120, 255, 10, 26],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_TACTILE_LIGHT.address,
+            &[0],
+        ))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+
+    // Reject brightness > 40 before writing.
+    let bad_brightness = LightingGlobalUpdate {
+        brightness: Some(41),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.apply_lighting_global_update(&bad_brightness),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    // Reject unknown effect option ID before writing.
+    let bad_effect = LightingGlobalUpdate {
+        effect_option_id: Some(99),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.apply_lighting_global_update(&bad_effect),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    // Reject invalid sleep timeout before writing.
+    let bad_sleep = LightingGlobalUpdate {
+        sleep_timeout_secs: Some(45),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.apply_lighting_global_update(&bad_sleep),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let valid = LightingGlobalUpdate {
+        enabled: Some(true),
+        effect_option_id: Some(21),
+        hue: Some(120),
+        brightness: Some(10),
+        sleep_timeout_secs: Some(300),
+        ..Default::default()
+    };
+    let light = client.apply_lighting_global_update(&valid).unwrap();
+    assert!(light.enabled);
+    assert_eq!(light.hue, 120);
+    assert_eq!(light.brightness, 10);
+    assert_eq!(light.sleep_timeout_secs, 300);
+}
+
+/// Per-key lighting encoder maps key 0 to LED 14 and broadcasts spacebar key 75 across LEDs 75..=79.
+#[test]
+fn per_key_lighting_encoder_maps_serpentine_and_spacebar_leds() {
+    let mut keys = (0..KEY_COUNT)
+        .map(|i| KeyRgb {
+            key_index: i as u8,
+            mode: LedMode::Dynamic,
+            color: RgbColor { r: 0, g: 0, b: 0 },
+        })
+        .collect::<Vec<_>>();
+    keys[0].mode = LedMode::Static;
+    keys[0].color = RgbColor {
+        r: 12,
+        g: 34,
+        b: 56,
+    };
+    keys[75].mode = LedMode::Static;
+    keys[75].color = RgbColor {
+        r: 200,
+        g: 100,
+        b: 50,
+    };
+
+    let (rgb_buf, mode_buf) = encode_per_key_lighting(&keys).unwrap();
+    assert_eq!(&rgb_buf[14 * 3..14 * 3 + 3], &[12, 34, 56]);
+    assert_eq!(mode_buf[14], 1);
+    for led in 75..=79 {
+        assert_eq!(&rgb_buf[led * 3..led * 3 + 3], &[200, 100, 50]);
+        assert_eq!(mode_buf[led], 1);
+    }
+}
+
+/// Save command transmits 0x02 once and confirms keyboard responsiveness via firmware read.
+#[test]
+fn save_to_flash_sends_single_save_and_verifies_liveness() {
+    let transport = MockTransport::new(vec![Ok(Some(build_read_response(
+        REGION_FIRMWARE_VERSION.address,
+        &[43, 0, 0, 0],
+    )))]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    client.save_to_flash().unwrap();
+}
+
+/// Readback mismatch after a write returns UnexpectedResponse instead of silently succeeding.
+#[test]
+fn write_verification_fails_on_readback_mismatch() {
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(ADDR_LIGHT_HUE, &[99]))), // wrote 120, read back 99
+    ]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let update = LightingGlobalUpdate {
+        hue: Some(120),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.apply_lighting_global_update(&update),
+        Err(Error::UnexpectedResponse(_))
+    ));
+}
+
+/// Backup validation rejects wrong schema versions, wrong product IDs, and malformed region sizes.
+#[test]
+fn backup_validation_rejects_incompatible_files() {
+    let valid = ConfigBackup {
+        schema_version: BACKUP_SCHEMA_VERSION,
+        vendor_id: VENDOR_ID,
+        product_id: PRODUCT_ID,
+        firmware_packed: 43,
+        firmware_display: "v0.0.43".to_owned(),
+        active_profile_index: 1,
+        active_profile_name: "Windows".to_owned(),
+        regions: BackupRegions {
+            key_map: vec![0; KEY_COUNT * 2],
+            key_map_fn: vec![0; KEY_COUNT * 2],
+            key_rgb: vec![0; LED_COUNT * 3],
+            key_rgb_mode: vec![0; LED_COUNT],
+            key_rgb_public: vec![0; 9],
+            key_dynamic: vec![0; 5],
+            tactile_light: vec![0; 1],
+        },
+    };
+    valid.validate().unwrap();
+
+    let mut wrong_pid = valid.clone();
+    wrong_pid.product_id = 0x5055;
+    assert!(matches!(
+        wrong_pid.validate(),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let mut wrong_len = valid.clone();
+    wrong_len.regions.key_dynamic.pop();
+    assert!(matches!(
+        wrong_len.validate(),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    // Restoring with empty scope fails before any HID I/O.
+    let mut client = Rainy75RtClient::new(MockTransport::new(vec![]), fast_config());
+    assert!(matches!(
+        client.restore_backup(
+            &valid,
+            BackupRestoreScope {
+                keymap: false,
+                lighting: false,
+            },
+            false,
+        ),
+        Err(Error::InvalidParameter(_))
+    ));
 }
 
 /// Configuration decoders accurately convert firmware, profiles, keymaps, performance, lighting, and calibration.
@@ -518,7 +843,7 @@ fn configuration_decoders_convert_live_hardware_values() {
     assert_eq!(calib.bottom_adc[0], 19_000);
 }
 
-/// Full read-only snapshot reads all 23 startup/calibration regions in deterministic sequence.
+/// Full read-only snapshot reads all 24 startup/calibration regions in deterministic sequence.
 #[test]
 fn client_reads_full_snapshot_across_all_confirmed_regions() {
     let u16_fill =

@@ -1,13 +1,13 @@
 use crate::error::Error;
 use crate::keycodes::keycode_label;
 use crate::model::{
-    BindMode, CalibrationConfig, DynamicEffect, FirmwareVersion, KeyEntry, KeyMode, KeyRgb,
-    KeymapConfig, LedMode, LightingConfig, PerformanceConfig, ProfileSlot, ProfileState, RgbColor,
-    SwitchType,
+    BindMode, CalibrationConfig, DynamicEffect, DynamicEffectPreset, FirmwareVersion, KeyEntry,
+    KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig, PerformanceConfig,
+    ProfileSlot, ProfileState, RgbColor, SwitchType,
 };
-use crate::protocol::{KEY_COUNT, LATEST_KNOWN_FIRMWARE, LED_COUNT, PROFILE_COUNT};
+use crate::protocol::{BRIGHTNESS_MAX, KEY_COUNT, LATEST_KNOWN_FIRMWARE, LED_COUNT, PROFILE_COUNT};
 
-/// Descriptor for a confirmed read-only memory region on Rainy 75 RT.
+/// Descriptor for a confirmed memory region on Rainy 75 RT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryRegion {
     pub name: &'static str,
@@ -136,6 +136,19 @@ pub const REGION_KEY_BIND_MODE: MemoryRegion = MemoryRegion {
     length: 81,
 };
 
+// Individual lighting parameter addresses mapped inside key_dynamic and key_Rgb_public.
+pub const ADDR_LIGHT_MODE: u32 = 0x8008_0B78;
+pub const ADDR_LIGHT_HUE: u32 = 0x8008_0B79;
+pub const ADDR_LIGHT_SATURATION: u32 = 0x8008_0B7A;
+pub const ADDR_LIGHT_BRIGHTNESS: u32 = 0x8008_0B7B;
+pub const ADDR_LIGHT_SPEED: u32 = 0x8008_0B7C;
+pub const ADDR_RGB_ENABLE: u32 = 0x8008_0B80;
+pub const ADDR_CAPS_ENABLE: u32 = 0x8008_0B81;
+pub const ADDR_RGB_FN_ENABLE: u32 = 0x8008_0B83;
+pub const ADDR_LIGHT_SLEEP_TIME: u32 = 0x8008_0B84;
+pub const ADDR_WIN_LOCK_STATE: u32 = 0x8008_0B88;
+pub const ADDR_TACTILE_LIGHT: u32 = 0x8008_0B8A;
+
 /// Base address for per-key 48-byte advanced bind slots (combo/DKS).
 pub const BIND_KEY_SETTING_BASE: u32 = 0x8008_0D00;
 /// Size in bytes of each per-key advanced bind slot.
@@ -143,6 +156,114 @@ pub const BIND_KEY_SETTING_SLOT_LEN: u16 = 48;
 
 /// Fixed Fn-layer key indices that cannot be remapped on Rainy 75 RT.
 pub const FN_FIXED_KEY_INDICES: [usize; 10] = [0, 13, 28, 43, 62, 71, 73, 78, 79, 80];
+
+/// Valid backlight sleep timeout choices in seconds (`0` disables sleep).
+pub const ALLOWED_SLEEP_TIMEOUTS_SECS: [u32; 10] =
+    [0, 60, 120, 180, 300, 600, 900, 1200, 1500, 1800];
+
+/// All 20 dynamic lighting presets exposed by Rainy 75 RT (`lightListType = 0`).
+pub const DYNAMIC_EFFECT_PRESETS: &[DynamicEffectPreset] = &[
+    DynamicEffectPreset {
+        option_id: 1,
+        raw_byte: 5,
+        name: "Ice Blue Solid",
+    },
+    DynamicEffectPreset {
+        option_id: 3,
+        raw_byte: 13,
+        name: "Rainbow Horizontal",
+    },
+    DynamicEffectPreset {
+        option_id: 5,
+        raw_byte: 21,
+        name: "Ice Blue Breathing",
+    },
+    DynamicEffectPreset {
+        option_id: 12,
+        raw_byte: 49,
+        name: "Tri-Color Breathing",
+    },
+    DynamicEffectPreset {
+        option_id: 13,
+        raw_byte: 53,
+        name: "RGB Horizontal Wave",
+    },
+    DynamicEffectPreset {
+        option_id: 14,
+        raw_byte: 57,
+        name: "RGB Vertical Wave",
+    },
+    DynamicEffectPreset {
+        option_id: 16,
+        raw_byte: 65,
+        name: "RGB Center Converge",
+    },
+    DynamicEffectPreset {
+        option_id: 18,
+        raw_byte: 73,
+        name: "RGB Center Rotate",
+    },
+    DynamicEffectPreset {
+        option_id: 21,
+        raw_byte: 85,
+        name: "RGB Marquee",
+    },
+    DynamicEffectPreset {
+        option_id: 23,
+        raw_byte: 93,
+        name: "Rainbow Breathing",
+    },
+    DynamicEffectPreset {
+        option_id: 24,
+        raw_byte: 97,
+        name: "Starlight",
+    },
+    DynamicEffectPreset {
+        option_id: 25,
+        raw_byte: 101,
+        name: "Starry Sky",
+    },
+    DynamicEffectPreset {
+        option_id: 29,
+        raw_byte: 117,
+        name: "Sparkling Ripple",
+    },
+    DynamicEffectPreset {
+        option_id: 30,
+        raw_byte: 121,
+        name: "Piano RGB",
+    },
+    DynamicEffectPreset {
+        option_id: 32,
+        raw_byte: 129,
+        name: "Single Color Blossom",
+    },
+    DynamicEffectPreset {
+        option_id: 33,
+        raw_byte: 133,
+        name: "RGB Blossom",
+    },
+    DynamicEffectPreset {
+        option_id: 35,
+        raw_byte: 141,
+        name: "Ice Blue Reactive",
+    },
+    DynamicEffectPreset {
+        option_id: 39,
+        raw_byte: 157,
+        name: "Reactive Cross",
+    },
+    DynamicEffectPreset {
+        option_id: 43,
+        raw_byte: 173,
+        name: "Reactive Global RGB",
+    },
+    DynamicEffectPreset {
+        option_id: 50,
+        raw_byte: 201,
+        name: "Single Color Twinkle",
+    },
+];
 
 /// Representative physical LED index for each of the 81 logical keys.
 ///
@@ -157,9 +278,114 @@ const KEY_TO_PRIMARY_LED: [usize; KEY_COUNT] = [
     81, 82, 83, 84, // row 5/6 (RCtrl, Left, Down, Right)
 ];
 
+const SPACEBAR_KEY_INDEX: usize = 75;
+const SPACEBAR_LED_INDICES: [usize; 5] = [75, 76, 77, 78, 79];
+
 /// Returns the primary physical LED index for a logical key `0..81`.
 pub fn primary_led_for_key(key_index: usize) -> Option<usize> {
     KEY_TO_PRIMARY_LED.get(key_index).copied()
+}
+
+/// Returns all supported Rainy 75 RT dynamic lighting presets.
+pub fn dynamic_effect_presets() -> &'static [DynamicEffectPreset] {
+    DYNAMIC_EFFECT_PRESETS
+}
+
+/// Resolves a dynamic effect option ID to its firmware raw byte (`4 * option_id + 1`).
+pub fn encode_dynamic_effect_option(option_id: u8) -> Result<u8, Error> {
+    DYNAMIC_EFFECT_PRESETS
+        .iter()
+        .find(|preset| preset.option_id == option_id)
+        .map(|preset| preset.raw_byte)
+        .ok_or_else(|| {
+            Error::InvalidParameter(format!("unsupported lighting effect option {option_id}"))
+        })
+}
+
+/// Validates brightness against the Rainy 75 RT `0..=40` range.
+pub fn validate_brightness(brightness: u8) -> Result<u8, Error> {
+    if brightness > BRIGHTNESS_MAX {
+        return Err(Error::InvalidParameter(format!(
+            "brightness {brightness} exceeds maximum {BRIGHTNESS_MAX}"
+        )));
+    }
+    Ok(brightness)
+}
+
+/// Validates sleep timeout seconds against the documented option list.
+pub fn validate_sleep_timeout(seconds: u32) -> Result<u32, Error> {
+    if !ALLOWED_SLEEP_TIMEOUTS_SECS.contains(&seconds) {
+        return Err(Error::InvalidParameter(format!(
+            "unsupported light sleep timeout {seconds} s (allowed: {ALLOWED_SLEEP_TIMEOUTS_SECS:?})"
+        )));
+    }
+    Ok(seconds)
+}
+
+/// Resolves the 2-byte flash/RAM address for one key slot while enforcing `FnFixedKeys`.
+pub fn key_slot_address(layer: KeyLayer, key_index: u8) -> Result<u32, Error> {
+    let idx = usize::from(key_index);
+    if idx >= KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "key index {key_index} out of range 0..{KEY_COUNT}"
+        )));
+    }
+    if layer == KeyLayer::Fn && FN_FIXED_KEY_INDICES.contains(&idx) {
+        return Err(Error::InvalidParameter(format!(
+            "Fn layer key index {key_index} is fixed and cannot be remapped"
+        )));
+    }
+    let base = match layer {
+        KeyLayer::Main => REGION_KEY_MAP.address,
+        KeyLayer::Fn => REGION_KEY_MAP_FN.address,
+    };
+    Ok(base + (idx as u32) * 2)
+}
+
+/// Encodes 81 logical per-key LED configs into the 255-byte RGB and 85-byte mode buffers.
+pub fn encode_per_key_lighting(
+    per_key: &[KeyRgb],
+) -> Result<([u8; LED_COUNT * 3], [u8; LED_COUNT]), Error> {
+    if per_key.len() != KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "per-key lighting expects {KEY_COUNT} entries, got {}",
+            per_key.len()
+        )));
+    }
+
+    let mut rgb_buf = [0u8; LED_COUNT * 3];
+    let mut mode_buf = [0u8; LED_COUNT];
+
+    for (expected_idx, entry) in per_key.iter().enumerate() {
+        let mode_byte = match entry.mode {
+            LedMode::Dynamic => 0u8,
+            LedMode::Static => 1u8,
+            LedMode::Unknown(raw) => {
+                return Err(Error::InvalidParameter(format!(
+                    "cannot write unknown LED mode {raw} at key index {expected_idx}"
+                )));
+            }
+        };
+
+        if expected_idx == SPACEBAR_KEY_INDEX {
+            for led_idx in SPACEBAR_LED_INDICES {
+                let off = led_idx * 3;
+                rgb_buf[off] = entry.color.r;
+                rgb_buf[off + 1] = entry.color.g;
+                rgb_buf[off + 2] = entry.color.b;
+                mode_buf[led_idx] = mode_byte;
+            }
+        } else {
+            let led_idx = KEY_TO_PRIMARY_LED[expected_idx];
+            let off = led_idx * 3;
+            rgb_buf[off] = entry.color.r;
+            rgb_buf[off + 1] = entry.color.g;
+            rgb_buf[off + 2] = entry.color.b;
+            mode_buf[led_idx] = mode_byte;
+        }
+    }
+
+    Ok((rgb_buf, mode_buf))
 }
 
 fn require_len(name: &str, bytes: &[u8], expected: usize) -> Result<(), Error> {
