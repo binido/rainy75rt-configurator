@@ -13,7 +13,7 @@ Target platforms are Linux and Windows on x86_64 and macOS on ARM64 and x86_64.
 
 ## Development
 
-- Install stable Rust via rustup (Edition 2024), Node.js 24 and pnpm 12.3.4.
+- Install stable Rust via rustup (Edition 2024), Node.js 24 and pnpm 12.31.0.
   Make sure Cargo is on your PATH.
 - Install the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/)
   for your platform. Linux also needs libudev development files for hidapi.
