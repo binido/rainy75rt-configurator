@@ -10,9 +10,9 @@
 - No dedicated SOCD indicator setting exists on RT. The SOCD override is
   displayed by the key box overlay text and mentioned in the info popover.
 
-**Confidence:** read of `key_map_cover` is **Confirmed** (all 81 slots empty
-`1000` on our keyboard); write mapping and quick setup are **Documented** from
-the live bundle (no writes sent).
+**Confidence:** read and RAM write of `key_map_cover` (including A-D and W-S
+opposing-key quick setup) are **Confirmed** on firmware v0.0.43. Physical
+key-press cancellation behaviour remains untested.
 
 ## Storage
 
@@ -38,7 +38,9 @@ the live bundle (no writes sent).
     writes `D` (keycode 7) at index 46 and `A` (4) at index 48
     (i.e. swapping A/D logical output on the physical A/D key sockets).
   - **W-S一键设置** (`SOCDOneClickSetting(1, false)`):
-    uses indices 2 and 3: writes `W` (26) at index 32 and `S` (22) at index 47.
+    uses indices 2 and 3: writes `S` (keycode 22) at index 32 (physical W) and
+    `W` (keycode 26) at index 47 (physical S) — the same opposing-key swap as
+    A-D.
   - With `SOCDSettingType = 0`, the `flag` priority argument is false and no
     priority command is sent.
 - Warnings shown in the info popover (提示内容13–15):
@@ -69,7 +71,6 @@ None of these controls are rendered on Rainy 75 RT because
 ## Limitations / unknowns
 
 - Firmware behaviour when both opposing keys are pressed (last-input wins vs.
-  cancel) could not be tested without pressing keys and writing overrides.
+  cancel) could not be tested without physical key presses.
 - Interaction with per-key RT/Normal modes and Fn layer is firmware-defined;
   the UI note explicitly says SOCD does not distinguish main/Fn.
-- Write acknowledgement frame unverified.

@@ -155,6 +155,97 @@ export interface PerKeyLightingUpdate {
   color: RgbColor;
 }
 
+export interface PerformanceUpdate {
+  keyIndices: number[];
+  mode?: KeyMode;
+  normalPressUm?: number;
+  normalReturnUm?: number;
+  allowEqualNormal?: boolean;
+  rtPressUm?: number;
+  rtReturnUm?: number;
+  topDeadZoneUm?: number;
+  bottomDeadZoneUm?: number;
+  rtProInitialPressUm?: number;
+}
+
+export type SocdQuickPair = "ad" | "ws";
+
+export type DksTriggerMode = "off" | "long" | "short";
+
+export interface DksAction {
+  keycode: number;
+  label: string;
+  bands: [DksTriggerMode, DksTriggerMode, DksTriggerMode, DksTriggerMode];
+}
+
+export interface DksActionInput {
+  keycode: number;
+  bands: [DksTriggerMode, DksTriggerMode, DksTriggerMode, DksTriggerMode];
+}
+
+export interface ComboKeyConfig {
+  keycodes: [number, number, number, number];
+  triggerOriginal: boolean;
+}
+
+export interface DksKeyConfig {
+  actions: [DksActionInput, DksActionInput, DksActionInput, DksActionInput];
+  topTravelUm: number;
+  bottomTravelUm: number;
+  singlePressTime: number;
+  delayTime: number;
+  randomDelayTime: number;
+  triggerOriginal: boolean;
+}
+
+export interface AdvancedKeySlot {
+  keyIndex: number;
+  bindMode: BindMode;
+  triggerOriginal: boolean;
+  comboKeycodes: [number, number, number, number];
+  comboLabels: [string, string, string, string];
+  dksActions: [DksAction, DksAction, DksAction, DksAction];
+  topTravelUm: number;
+  bottomTravelUm: number;
+  singlePressTime: number;
+  delayTime: number;
+  randomDelayTime: number;
+}
+
+export interface AdvancedKeyMutationResult {
+  keymap: KeymapConfig;
+  slot: AdvancedKeySlot;
+}
+
+export interface GamePresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  supportsSocdAd: boolean;
+}
+
+export interface AdvancedSlotBackup {
+  keyIndex: number;
+  bytes: number[];
+}
+
+export interface PerformanceBackupRegions {
+  keyProperty: number[];
+  keyNormalPress: number[];
+  keyNormalReturn: number[];
+  keyPress: number[];
+  keyReturn: number[];
+  keyTopDead: number[];
+  keyBottomDead: number[];
+  keyPressPro: number[];
+}
+
+export interface AdvancedBackupRegions {
+  keyMapCover: number[];
+  keyBindMode: number[];
+  bindSlots: AdvancedSlotBackup[];
+}
+
 export interface BackupRegions {
   keyMap: number[];
   keyMapFn: number[];
@@ -163,6 +254,8 @@ export interface BackupRegions {
   keyRgbPublic: number[];
   keyDynamic: number[];
   tactileLight: number[];
+  performance?: PerformanceBackupRegions;
+  advanced?: AdvancedBackupRegions;
 }
 
 export interface ConfigBackup {
@@ -179,6 +272,8 @@ export interface ConfigBackup {
 export interface BackupRestoreScope {
   keymap: boolean;
   lighting: boolean;
+  performance: boolean;
+  advanced: boolean;
 }
 
 export interface CalibrationConfig {

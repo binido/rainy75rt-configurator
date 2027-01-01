@@ -348,3 +348,46 @@ the repository (`scratch/phase3-backup-2027-01-01.json`):
 
 Cold power-cycle persistence verification of a non-default `0x02` save remains
 untested (not unplugging/power-cycling hardware automatically).
+
+## Phase 4 reversible Hall-effect, SOCD, Combo & DKS verification (2027-01-01)
+
+Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`) to exercise all Phase 4 write paths in RAM (no `0x02` flash save) inside a single HID session backed up with schema v2 (`BackupRegions` including all 8 performance regions and advanced regions):
+
+1. **Hall-effect performance (`key_property` + all 8 regions)**:
+   - Mode-only write (`key_property` 81 B) set key 32 (`W`) to `RapidTrigger`
+     and verified exact readback.
+   - Full 8-region write (`key_property`, `key_normalPress`, `key_normalReturn`,
+     `key_press`, `key_return`, `key_topDead`, `key_bottomDead`,
+     `key_press_pro`) set key 32 (`W`) to `RapidTriggerPro` (`800 um` initial,
+     `150/150 um` RT, `100/100 um` dead zones) and verified exact readback on
+     all 8 regions.
+2. **SOCD (`key_map_cover`)**:
+   - A-D quick setup wrote `D` (`7`) to index 46 and `A` (`4`) to index 48 with
+     readback verification.
+   - W-S quick setup wrote `S` (`22`) to index 32 and `W` (`26`) to index 47
+     with readback verification.
+3. **Combo (mode 1) & DKS (mode 2) 48-byte slot (`key_bind_mode` + `bind_key_setting`)**:
+   - Wrote Combo binding `[-8, 6, 1000, 1000]` (`LCtrl + C`, `trigger_original = true`,
+     `cover = 0`) on key 1 (`F1`), read back mode `1`, 8-byte keycodes, and cover `0`.
+   - Wrote DKS 48-byte slot on key 1 (`F1`, action 0 `W` Long band 0, action 1
+     `LShift` Short band 1, `top = 800 um`, `bottom = 2800 um`, `single = 5`,
+     `delay = 2`, `random = 1`, `0xFF x 13` padding, `cover = 1`), read back
+     all fields identically.
+4. **Full schema v2 restore & telemetry**:
+   - Restored keymap, lighting, performance (8 regions), and advanced
+     (`key_map_cover` + `key_bind_mode`) from the pre-test backup and asserted
+     bit-for-bit equality with `orig_snapshot.keymap`,
+     `orig_snapshot.performance`, and `orig_snapshot.lighting`.
+   - Sampled `0x00 -> 0xFD` heartbeat telemetry cleanly.
+   - Result: **1 passed, 0 failed** in 0.66 s.
+5. **CLI schema v2 backup & profile-banking observation**:
+   - `rainy75rt-cli backup` exported a valid schema v2 JSON (`active slots: 0`)
+     and `rainy75rt-cli read-config` confirmed the active profile was
+     untouched (`Normal=81`, `SOCD=0`).
+   - Because the keyboard was switched on-device from Profile #2 (`Windows`) to
+     Profile #1 (`Mac`) during the session, comparing both readbacks also
+     confirmed firmware profile banking: `0x8008xxxx` settings (`key_map_fn`,
+     `key_dynamic`: RGB Horizontal Wave H=131/V=20/Spd=39 vs. RGB Marquee
+     H=144/V=30/Spd=26, Normal actuation 1.500/0.750 mm vs. 1.600/0.800 mm)
+     vary per profile, while `0x8007xxxx` (`top_value`, `bot_value`,
+     `key_body`, `firmwareVersion`) remain device-global.

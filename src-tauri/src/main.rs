@@ -15,6 +15,7 @@ fn main() {
             commands::detect_devices,
             commands::get_supported_keycodes,
             commands::get_dynamic_effects,
+            commands::get_game_presets,
             commands::connect_device,
             commands::disconnect_device,
             commands::get_connection_status,
@@ -27,6 +28,16 @@ fn main() {
             commands::save_to_flash,
             commands::export_config_backup,
             commands::restore_config_backup,
+            commands::update_performance,
+            commands::set_socd_override,
+            commands::clear_socd_override,
+            commands::apply_socd_quick_setup,
+            commands::clear_all_socd_overrides,
+            commands::read_advanced_key_slot,
+            commands::set_combo_key,
+            commands::set_dks_key,
+            commands::clear_advanced_key,
+            commands::apply_game_preset,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Rainy 75 RT Configurator");

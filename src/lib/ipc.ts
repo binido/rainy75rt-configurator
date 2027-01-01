@@ -1,12 +1,17 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
+  AdvancedKeyMutationResult,
+  AdvancedKeySlot,
   BackupRestoreScope,
+  ComboKeyConfig,
   ConfigBackup,
   ConnectionStatus,
   DetectedDevice,
   DeviceSnapshot,
   DeviceSummary,
+  DksKeyConfig,
   DynamicEffectPreset,
+  GamePresetInfo,
   IpcError,
   KeyLayer,
   KeycodeInfo,
@@ -14,6 +19,9 @@ import type {
   LightingConfig,
   LightingGlobalUpdate,
   PerKeyLightingUpdate,
+  PerformanceConfig,
+  PerformanceUpdate,
+  SocdQuickPair,
 } from "./types.js";
 
 export function isDesktopRuntime(): boolean {
@@ -68,6 +76,11 @@ export async function getSupportedKeycodes(): Promise<KeycodeInfo[]> {
 export async function getDynamicEffects(): Promise<DynamicEffectPreset[]> {
   requireDesktop();
   return invoke<DynamicEffectPreset[]>("get_dynamic_effects");
+}
+
+export async function getGamePresets(): Promise<GamePresetInfo[]> {
+  requireDesktop();
+  return invoke<GamePresetInfo[]>("get_game_presets");
 }
 
 export async function connectDevice(path?: string): Promise<ConnectionStatus> {
@@ -146,5 +159,86 @@ export async function restoreConfigBackup(
     backup,
     scope,
     save,
+  });
+}
+
+export async function updatePerformance(
+  update: PerformanceUpdate,
+): Promise<PerformanceConfig> {
+  requireDesktop();
+  return invoke<PerformanceConfig>("update_performance", { update });
+}
+
+export async function setSocdOverride(
+  keyIndex: number,
+  keycode: number,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("set_socd_override", { keyIndex, keycode });
+}
+
+export async function clearSocdOverride(
+  keyIndex: number,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("clear_socd_override", { keyIndex });
+}
+
+export async function applySocdQuickSetup(
+  pair: SocdQuickPair,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("apply_socd_quick_setup", { pair });
+}
+
+export async function clearAllSocdOverrides(): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("clear_all_socd_overrides");
+}
+
+export async function readAdvancedKeySlot(
+  keyIndex: number,
+): Promise<AdvancedKeySlot> {
+  requireDesktop();
+  return invoke<AdvancedKeySlot>("read_advanced_key_slot", { keyIndex });
+}
+
+export async function setComboKey(
+  keyIndex: number,
+  config: ComboKeyConfig,
+): Promise<AdvancedKeyMutationResult> {
+  requireDesktop();
+  return invoke<AdvancedKeyMutationResult>("set_combo_key", {
+    keyIndex,
+    config,
+  });
+}
+
+export async function setDksKey(
+  keyIndex: number,
+  config: DksKeyConfig,
+): Promise<AdvancedKeyMutationResult> {
+  requireDesktop();
+  return invoke<AdvancedKeyMutationResult>("set_dks_key", {
+    keyIndex,
+    config,
+  });
+}
+
+export async function clearAdvancedKey(
+  keyIndex: number,
+): Promise<KeymapConfig> {
+  requireDesktop();
+  return invoke<KeymapConfig>("clear_advanced_key", { keyIndex });
+}
+
+export async function applyGamePreset(
+  presetId: string,
+  enableSocdAd: boolean,
+): Promise<DeviceSnapshot> {
+  requireDesktop();
+  return invoke<DeviceSnapshot>("apply_game_preset", {
+    presetId,
+    enableSocdAd,
   });
 }

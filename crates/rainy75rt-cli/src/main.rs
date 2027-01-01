@@ -5,9 +5,11 @@ use std::time::Instant;
 
 use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
-    BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ConfigBackup, DeviceSnapshot, Error, KeyLayer,
-    KeyMode, LightingGlobalUpdate, PRODUCT_ID, Rainy75RtClient, USAGE_ID, USAGE_PAGE, VENDOR_ID,
-    dynamic_effect_presets, enumerate_devices, supported_keycodes,
+    BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DeviceSnapshot,
+    DksActionInput, DksKeyConfig, DksTriggerMode, Error, KEY_COUNT, KEYCODE_EMPTY, KeyLayer,
+    KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
+    Rainy75RtClient, SocdQuickPair, USAGE_ID, USAGE_PAGE, VENDOR_ID, dynamic_effect_presets,
+    enumerate_devices, game_presets, supported_keycodes,
 };
 use serde::Serialize;
 
@@ -113,8 +115,13 @@ fn build_cli() -> Command {
                 .arg(json_arg.clone()),
         )
         .subcommand(
+            Command::new("presets")
+                .about("List built-in clean-room game key presets (offline)")
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
             Command::new("backup")
-                .about("Export a JSON backup of keymap and lighting configuration")
+                .about("Export a lossless JSON backup (keymap, lighting, performance, advanced)")
                 .arg(path_arg.clone())
                 .arg(
                     Arg::new("out")
@@ -126,7 +133,7 @@ fn build_cli() -> Command {
         )
         .subcommand(
             Command::new("restore")
-                .about("Restore keymap and/or lighting from a JSON backup")
+                .about("Restore configuration sections from a JSON backup")
                 .arg(path_arg.clone())
                 .arg(
                     Arg::new("in")
@@ -139,15 +146,29 @@ fn build_cli() -> Command {
                     Arg::new("keymap-only")
                         .long("keymap-only")
                         .action(ArgAction::SetTrue)
-                        .conflicts_with("lighting-only")
+                        .conflicts_with_all(["lighting-only", "performance-only", "advanced-only"])
                         .help("Restore only keymap layers"),
                 )
                 .arg(
                     Arg::new("lighting-only")
                         .long("lighting-only")
                         .action(ArgAction::SetTrue)
-                        .conflicts_with("keymap-only")
+                        .conflicts_with_all(["keymap-only", "performance-only", "advanced-only"])
                         .help("Restore only RGB lighting settings"),
+                )
+                .arg(
+                    Arg::new("performance-only")
+                        .long("performance-only")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with_all(["keymap-only", "lighting-only", "advanced-only"])
+                        .help("Restore only Hall-effect performance settings (schema v2)"),
+                )
+                .arg(
+                    Arg::new("advanced-only")
+                        .long("advanced-only")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with_all(["keymap-only", "lighting-only", "performance-only"])
+                        .help("Restore only SOCD and Combo/DKS settings (schema v2)"),
                 )
                 .arg(save_arg.clone()),
         )
@@ -258,6 +279,260 @@ fn build_cli() -> Command {
                         .value_parser(["on", "off"])
                         .help("Tactile/reactive backlight toggle"),
                 )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-performance")
+                .about("Update Hall-effect performance settings in RAM with 8-region verification")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("keys")
+                        .long("keys")
+                        .value_name("SPEC")
+                        .required(true)
+                        .help("Target keys: comma indices (e.g. 32,46,47,48) or all/wasd/numbers/alphas"),
+                )
+                .arg(
+                    Arg::new("mode")
+                        .long("mode")
+                        .value_parser(["normal", "rt", "rt-pro"])
+                        .help("Trigger mode: normal, rt, or rt-pro"),
+                )
+                .arg(
+                    Arg::new("normal-press-um")
+                        .long("normal-press-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Normal actuation distance in micrometers (100..3300)"),
+                )
+                .arg(
+                    Arg::new("normal-return-um")
+                        .long("normal-return-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Normal release distance in micrometers (100..3300)"),
+                )
+                .arg(
+                    Arg::new("allow-equal")
+                        .long("allow-equal")
+                        .action(ArgAction::SetTrue)
+                        .help("Allow Normal release point to approach or equal actuation"),
+                )
+                .arg(
+                    Arg::new("rt-press-um")
+                        .long("rt-press-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Rapid Trigger press sensitivity in micrometers (10..1000)"),
+                )
+                .arg(
+                    Arg::new("rt-return-um")
+                        .long("rt-return-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Rapid Trigger release sensitivity in micrometers (10..1000)"),
+                )
+                .arg(
+                    Arg::new("top-dead-um")
+                        .long("top-dead-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Rapid Trigger top dead zone in micrometers (0..1000)"),
+                )
+                .arg(
+                    Arg::new("bottom-dead-um")
+                        .long("bottom-dead-um")
+                        .value_parser(value_parser!(u16))
+                        .help("Rapid Trigger bottom dead zone in micrometers (0..1000)"),
+                )
+                .arg(
+                    Arg::new("rt-pro-press-um")
+                        .long("rt-pro-press-um")
+                        .value_parser(value_parser!(u16))
+                        .help("RT-Pro initial trigger distance in micrometers (100..3300)"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-socd")
+                .about("Configure SOCD per-key overrides or A-D/W-S quick setup in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .conflicts_with_all(["quick", "clear-all"])
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(
+                    Arg::new("code")
+                        .long("code")
+                        .value_parser(value_parser!(i16))
+                        .allow_hyphen_values(true)
+                        .requires("index")
+                        .conflicts_with("clear")
+                        .help("Override 16-bit keycode"),
+                )
+                .arg(
+                    Arg::new("clear")
+                        .long("clear")
+                        .action(ArgAction::SetTrue)
+                        .requires("index")
+                        .help("Clear SOCD override on --index"),
+                )
+                .arg(
+                    Arg::new("quick")
+                        .long("quick")
+                        .value_parser(["ad", "ws"])
+                        .conflicts_with("clear-all")
+                        .help("Apply Rainy 75 RT opposing-key pair: ad or ws"),
+                )
+                .arg(
+                    Arg::new("clear-all")
+                        .long("clear-all")
+                        .action(ArgAction::SetTrue)
+                        .help("Clear SOCD overrides on all 81 keys"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("read-advanced")
+                .about("Read one key's bind mode and 48-byte Combo/DKS slot")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .required(true)
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-combo")
+                .about("Bind up to 4 combo keycodes (mode 1) onto one key in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .required(true)
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(
+                    Arg::new("codes")
+                        .long("codes")
+                        .value_name("C1,C2,...")
+                        .required(true)
+                        .help("1 to 4 comma-separated keycodes (e.g. -8,6 for LCtrl+C)"),
+                )
+                .arg(
+                    Arg::new("trigger-original")
+                        .long("trigger-original")
+                        .action(ArgAction::SetTrue)
+                        .help("Also emit the key's original main-layer binding"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-dks")
+                .about("Bind a 48-byte DKS slot (mode 2) onto one key in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .required(true)
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(
+                    Arg::new("action")
+                        .long("action")
+                        .value_name("CODE:B1,B2,B3,B4")
+                        .action(ArgAction::Append)
+                        .required(true)
+                        .help("Action spec (up to 4): keycode and 4 band modes (off/long/short)"),
+                )
+                .arg(
+                    Arg::new("top-um")
+                        .long("top-um")
+                        .value_parser(value_parser!(u16))
+                        .default_value("1000")
+                        .help("Top trigger travel in micrometers (100..3200)"),
+                )
+                .arg(
+                    Arg::new("bottom-um")
+                        .long("bottom-um")
+                        .value_parser(value_parser!(u16))
+                        .default_value("3000")
+                        .help("Bottom trigger travel in micrometers (top+100..3300)"),
+                )
+                .arg(
+                    Arg::new("single-time")
+                        .long("single-time")
+                        .value_parser(value_parser!(u16))
+                        .default_value("1")
+                        .help("Single press time unit (1..50)"),
+                )
+                .arg(
+                    Arg::new("delay-time")
+                        .long("delay-time")
+                        .value_parser(value_parser!(u16))
+                        .default_value("0")
+                        .help("Delay time unit (0..10)"),
+                )
+                .arg(
+                    Arg::new("random-time")
+                        .long("random-time")
+                        .value_parser(value_parser!(u16))
+                        .default_value("0")
+                        .help("Random delay time unit (0..10)"),
+                )
+                .arg(
+                    Arg::new("trigger-original")
+                        .long("trigger-original")
+                        .action(ArgAction::SetTrue)
+                        .help("Also emit the key's original main-layer binding"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("clear-advanced")
+                .about("Reset one key's Combo/DKS bind mode back to Normal (0) in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("index")
+                        .long("index")
+                        .value_parser(value_parser!(u8))
+                        .required(true)
+                        .help("Physical key index (0..80)"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("apply-preset")
+                .about("Apply a built-in clean-room game preset in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("id")
+                        .long("id")
+                        .value_name("PRESET_ID")
+                        .required(true)
+                        .help("Preset ID (see `presets`)"),
+                )
+                .arg(
+                    Arg::new("socd-ad")
+                        .long("socd-ad")
+                        .action(ArgAction::SetTrue)
+                        .help("Enable A-D SOCD overlay when supported by the preset"),
+                )
                 .arg(backup_arg)
                 .arg(save_arg)
                 .arg(json_arg),
@@ -302,6 +577,10 @@ fn main() -> ExitCode {
             cmd_effects(sub.get_flag("json"));
             Ok(())
         }
+        Some(("presets", sub)) => {
+            cmd_presets(sub.get_flag("json"));
+            Ok(())
+        }
         Some(("backup", sub)) => cmd_backup(
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_one::<String>("out").expect("required"),
@@ -309,9 +588,36 @@ fn main() -> ExitCode {
         Some(("restore", sub)) => cmd_restore(
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_one::<String>("in").expect("required"),
-            BackupRestoreScope {
-                keymap: !sub.get_flag("lighting-only"),
-                lighting: !sub.get_flag("keymap-only"),
+            if sub.get_flag("keymap-only") {
+                Some(BackupRestoreScope {
+                    keymap: true,
+                    lighting: false,
+                    performance: false,
+                    advanced: false,
+                })
+            } else if sub.get_flag("lighting-only") {
+                Some(BackupRestoreScope {
+                    keymap: false,
+                    lighting: true,
+                    performance: false,
+                    advanced: false,
+                })
+            } else if sub.get_flag("performance-only") {
+                Some(BackupRestoreScope {
+                    keymap: false,
+                    lighting: false,
+                    performance: true,
+                    advanced: false,
+                })
+            } else if sub.get_flag("advanced-only") {
+                Some(BackupRestoreScope {
+                    keymap: false,
+                    lighting: false,
+                    performance: false,
+                    advanced: true,
+                })
+            } else {
+                None
             },
             sub.get_flag("save"),
         ),
@@ -349,6 +655,79 @@ fn main() -> ExitCode {
                 tactile_light: parse_on_off(sub.get_one::<String>("tactile")),
                 sleep_timeout_secs: sub.get_one::<u32>("sleep").copied(),
             },
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-performance", sub)) => cmd_set_performance(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("keys").expect("required"),
+            sub.get_one::<String>("mode").map(String::as_str),
+            sub.get_one::<u16>("normal-press-um").copied(),
+            sub.get_one::<u16>("normal-return-um").copied(),
+            sub.get_flag("allow-equal"),
+            sub.get_one::<u16>("rt-press-um").copied(),
+            sub.get_one::<u16>("rt-return-um").copied(),
+            sub.get_one::<u16>("top-dead-um").copied(),
+            sub.get_one::<u16>("bottom-dead-um").copied(),
+            sub.get_one::<u16>("rt-pro-press-um").copied(),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-socd", sub)) => cmd_set_socd(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<u8>("index").copied(),
+            sub.get_one::<i16>("code").copied(),
+            sub.get_flag("clear"),
+            sub.get_one::<String>("quick").map(String::as_str),
+            sub.get_flag("clear-all"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("read-advanced", sub)) => cmd_read_advanced(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("index").expect("required"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-combo", sub)) => cmd_set_combo(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("index").expect("required"),
+            sub.get_one::<String>("codes").expect("required"),
+            sub.get_flag("trigger-original"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-dks", sub)) => cmd_set_dks(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("index").expect("required"),
+            sub.get_many::<String>("action")
+                .expect("required")
+                .map(String::as_str)
+                .collect(),
+            *sub.get_one::<u16>("top-um").expect("default"),
+            *sub.get_one::<u16>("bottom-um").expect("default"),
+            *sub.get_one::<u16>("single-time").expect("default"),
+            *sub.get_one::<u16>("delay-time").expect("default"),
+            *sub.get_one::<u16>("random-time").expect("default"),
+            sub.get_flag("trigger-original"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("clear-advanced", sub)) => cmd_clear_advanced(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u8>("index").expect("required"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("apply-preset", sub)) => cmd_apply_preset(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("id").expect("required"),
+            sub.get_flag("socd-ad"),
             sub.get_one::<String>("backup").map(String::as_str),
             sub.get_flag("save"),
             sub.get_flag("json"),
@@ -400,6 +779,98 @@ fn cmd_effects(as_json: bool) {
     }
 }
 
+fn cmd_presets(as_json: bool) {
+    let list = game_presets();
+    if as_json {
+        print_json(&list);
+        return;
+    }
+    println!("{:<18}  {:<8}  Description", "ID", "SOCD A-D");
+    for item in list {
+        println!(
+            "{:<18}  {:<8}  {} - {}",
+            item.id,
+            if item.supports_socd_ad { "yes" } else { "no" },
+            item.name,
+            item.description
+        );
+    }
+}
+
+fn parse_key_spec(spec: &str) -> Result<Vec<u8>, Error> {
+    match spec.trim().to_ascii_lowercase().as_str() {
+        "all" => Ok((0..KEY_COUNT as u8).collect()),
+        "wasd" => Ok(vec![32, 46, 47, 48]),
+        "numbers" => Ok((16..=25).collect()),
+        "alphas" => Ok(vec![
+            31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 46, 47, 48, 49, 50, 51, 52, 53, 54, 60, 61, 62,
+            63, 64, 65, 66,
+        ]),
+        raw => {
+            let mut out = Vec::new();
+            for part in raw.split(',') {
+                let trimmed = part.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let idx: u8 = trimmed.parse().map_err(|_| {
+                    Error::InvalidParameter(format!("invalid key index '{trimmed}'"))
+                })?;
+                if usize::from(idx) >= KEY_COUNT {
+                    return Err(Error::InvalidParameter(format!(
+                        "key index {idx} out of range 0..{KEY_COUNT}"
+                    )));
+                }
+                if !out.contains(&idx) {
+                    out.push(idx);
+                }
+            }
+            if out.is_empty() {
+                return Err(Error::InvalidParameter(
+                    "specify at least one key index".to_owned(),
+                ));
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn parse_dks_band(token: &str) -> Result<DksTriggerMode, Error> {
+    match token.trim().to_ascii_lowercase().as_str() {
+        "off" | "0" => Ok(DksTriggerMode::Off),
+        "long" | "1" => Ok(DksTriggerMode::Long),
+        "short" | "2" => Ok(DksTriggerMode::Short),
+        other => Err(Error::InvalidParameter(format!(
+            "invalid DKS band mode '{other}' (expected off, long, or short)"
+        ))),
+    }
+}
+
+fn parse_dks_action(spec: &str) -> Result<DksActionInput, Error> {
+    let (code_str, bands_str) = spec.split_once(':').ok_or_else(|| {
+        Error::InvalidParameter(format!(
+            "invalid --action '{spec}' (expected CODE:B1,B2,B3,B4)"
+        ))
+    })?;
+    let keycode: i16 = code_str.trim().parse().map_err(|_| {
+        Error::InvalidParameter(format!("invalid action keycode '{code_str}' in '{spec}'"))
+    })?;
+    let parts: Vec<&str> = bands_str.split(',').collect();
+    if parts.len() != 4 {
+        return Err(Error::InvalidParameter(format!(
+            "expected 4 comma-separated bands in '{spec}', got {}",
+            parts.len()
+        )));
+    }
+    let bands = [
+        parse_dks_band(parts[0])?,
+        parse_dks_band(parts[1])?,
+        parse_dks_band(parts[2])?,
+        parse_dks_band(parts[3])?,
+    ];
+    Ok(DksActionInput { keycode, bands })
+}
+
 fn write_backup_file(path: &str, backup: &ConfigBackup) -> Result<(), Error> {
     let json = serde_json::to_string_pretty(backup)
         .map_err(|err| Error::Transport(format!("failed to serialize backup: {err}")))?;
@@ -424,7 +895,7 @@ fn cmd_backup(hid_path: Option<&str>, out_path: &str) -> Result<(), Error> {
 fn cmd_restore(
     hid_path: Option<&str>,
     in_path: &str,
-    scope: BackupRestoreScope,
+    explicit_scope: Option<BackupRestoreScope>,
     save: bool,
 ) -> Result<(), Error> {
     let content = fs::read_to_string(in_path)
@@ -433,13 +904,15 @@ fn cmd_restore(
         .map_err(|err| Error::InvalidParameter(format!("invalid backup JSON: {err}")))?;
     backup.validate()?;
 
+    let scope = explicit_scope.unwrap_or_else(|| BackupRestoreScope::for_backup(&backup));
+
     let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
     let _snapshot = client.restore_backup(&backup, scope, save)?;
     client.disconnect();
 
     println!(
-        "Restored backup from {in_path} (keymap={}, lighting={}, saved_to_flash={save}).",
-        scope.keymap, scope.lighting
+        "Restored backup from {in_path} (schema v{}, keymap={}, lighting={}, performance={}, advanced={}, saved_to_flash={save}).",
+        backup.schema_version, scope.keymap, scope.lighting, scope.performance, scope.advanced
     );
     Ok(())
 }
@@ -531,6 +1004,383 @@ fn cmd_set_lighting(
         lighting.brightness,
         lighting.speed,
         lighting.sleep_timeout_secs,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_set_performance(
+    hid_path: Option<&str>,
+    keys_spec: &str,
+    mode_str: Option<&str>,
+    normal_press_um: Option<u16>,
+    normal_return_um: Option<u16>,
+    allow_equal_normal: bool,
+    rt_press_um: Option<u16>,
+    rt_return_um: Option<u16>,
+    top_dead_zone_um: Option<u16>,
+    bottom_dead_zone_um: Option<u16>,
+    rt_pro_initial_press_um: Option<u16>,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let key_indices = parse_key_spec(keys_spec)?;
+    let mode = match mode_str {
+        Some("normal") => Some(KeyMode::Normal),
+        Some("rt") => Some(KeyMode::RapidTrigger),
+        Some("rt-pro") => Some(KeyMode::RapidTriggerPro),
+        Some(other) => {
+            return Err(Error::InvalidParameter(format!(
+                "unsupported mode '{other}'"
+            )));
+        }
+        None => None,
+    };
+
+    if rt_press_um.is_some_and(|v| v <= RT_SENSITIVITY_WARN_UM)
+        || rt_return_um.is_some_and(|v| v <= RT_SENSITIVITY_WARN_UM)
+    {
+        eprintln!(
+            "warning: Rapid Trigger sensitivity <= {:.2} mm may cause unintended activations",
+            f64::from(RT_SENSITIVITY_WARN_UM) / 1000.0
+        );
+    }
+
+    let update = PerformanceUpdate {
+        key_indices: key_indices.clone(),
+        mode,
+        normal_press_um,
+        normal_return_um,
+        allow_equal_normal,
+        rt_press_um,
+        rt_return_um,
+        top_dead_zone_um,
+        bottom_dead_zone_um,
+        rt_pro_initial_press_um,
+    };
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let perf = client.apply_performance_update(&update)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&perf);
+        return Ok(());
+    }
+
+    let first = usize::from(key_indices[0]);
+    println!(
+        "Updated {} key(s) (first #{first}: {:?}, Normal {:.3}/{:.3} mm, RT {:.3}/{:.3} mm, Dead {:.3}/{:.3} mm, Pro {:.3} mm) [{}].",
+        key_indices.len(),
+        perf.modes[first],
+        f64::from(perf.normal_press_um[first]) / 1000.0,
+        f64::from(perf.normal_return_um[first]) / 1000.0,
+        f64::from(perf.rt_press_um[first]) / 1000.0,
+        f64::from(perf.rt_return_um[first]) / 1000.0,
+        f64::from(perf.top_dead_zone_um[first]) / 1000.0,
+        f64::from(perf.bottom_dead_zone_um[first]) / 1000.0,
+        f64::from(perf.rt_pro_initial_press_um[first]) / 1000.0,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_set_socd(
+    hid_path: Option<&str>,
+    index: Option<u8>,
+    code: Option<i16>,
+    clear: bool,
+    quick: Option<&str>,
+    clear_all: bool,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    if index.is_none() && quick.is_none() && !clear_all {
+        return Err(Error::InvalidParameter(
+            "specify --index (--code|--clear), --quick <ad|ws>, or --clear-all".to_owned(),
+        ));
+    }
+    if index.is_some() && code.is_none() && !clear {
+        return Err(Error::InvalidParameter(
+            "specify --code <n> or --clear with --index".to_owned(),
+        ));
+    }
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let keymap = if clear_all {
+        client.clear_all_socd_overrides()?
+    } else if let Some(pair) = quick {
+        let p = match pair {
+            "ad" => SocdQuickPair::Ad,
+            _ => SocdQuickPair::Ws,
+        };
+        client.apply_socd_quick_setup(p)?
+    } else {
+        let idx = index.expect("checked");
+        if clear {
+            client.clear_socd_override(idx)?
+        } else {
+            client.set_socd_override(idx, code.expect("checked"))?
+        }
+    };
+
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&keymap);
+        return Ok(());
+    }
+
+    let active = keymap
+        .keys
+        .iter()
+        .filter(|k| k.socd_override_code != KEYCODE_EMPTY)
+        .count();
+    println!(
+        "Updated SOCD overrides ({active} active) [{}].",
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_read_advanced(hid_path: Option<&str>, index: u8, as_json: bool) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let slot = client.read_advanced_key_slot(index)?;
+    client.disconnect();
+
+    if as_json {
+        print_json(&slot);
+        return Ok(());
+    }
+
+    println!(
+        "Key #{index} | Mode: {:?} | Trigger Original: {}",
+        slot.bind_mode,
+        on_off(slot.trigger_original)
+    );
+    println!("  Combo keys: {:?}", slot.combo_labels);
+    println!(
+        "  DKS travel: top {:.2} mm, bottom {:.2} mm | Timing: single={}, delay={}, random={}",
+        f64::from(slot.top_travel_um) / 1000.0,
+        f64::from(slot.bottom_travel_um) / 1000.0,
+        slot.single_press_time,
+        slot.delay_time,
+        slot.random_delay_time
+    );
+    for (i, action) in slot.dks_actions.iter().enumerate() {
+        println!(
+            "  DKS action #{}: {} ({}) -> {:?}",
+            i + 1,
+            action.label,
+            action.keycode,
+            action.bands
+        );
+    }
+    Ok(())
+}
+
+fn cmd_set_combo(
+    hid_path: Option<&str>,
+    index: u8,
+    codes_raw: &str,
+    trigger_original: bool,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let mut keycodes = [KEYCODE_EMPTY; 4];
+    let parts: Vec<&str> = codes_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return Err(Error::InvalidParameter(format!(
+            "expected 1 to 4 comma-separated keycodes, got {}",
+            parts.len()
+        )));
+    }
+    for (i, part) in parts.iter().enumerate() {
+        keycodes[i] = part
+            .parse::<i16>()
+            .map_err(|_| Error::InvalidParameter(format!("invalid keycode '{part}'")))?;
+    }
+
+    let cfg = ComboKeyConfig {
+        keycodes,
+        trigger_original,
+    };
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let (_keymap, slot) = client.set_combo_key(index, &cfg)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&slot);
+        return Ok(());
+    }
+
+    println!(
+        "Set Combo key #{index} -> {:?} (trigger_original={trigger_original}) [{}].",
+        slot.combo_labels,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_set_dks(
+    hid_path: Option<&str>,
+    index: u8,
+    action_specs: Vec<&str>,
+    top_travel_um: u16,
+    bottom_travel_um: u16,
+    single_press_time: u16,
+    delay_time: u16,
+    random_delay_time: u16,
+    trigger_original: bool,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    if action_specs.is_empty() || action_specs.len() > 4 {
+        return Err(Error::InvalidParameter(format!(
+            "expected 1 to 4 --action specs, got {}",
+            action_specs.len()
+        )));
+    }
+    let mut actions = [DksActionInput {
+        keycode: KEYCODE_EMPTY,
+        bands: [DksTriggerMode::Off; 4],
+    }; 4];
+    for (i, spec) in action_specs.iter().enumerate() {
+        actions[i] = parse_dks_action(spec)?;
+    }
+
+    let cfg = DksKeyConfig {
+        actions,
+        top_travel_um,
+        bottom_travel_um,
+        single_press_time,
+        delay_time,
+        random_delay_time,
+        trigger_original,
+    };
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let (_keymap, slot) = client.set_dks_key(index, &cfg)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&slot);
+        return Ok(());
+    }
+
+    println!(
+        "Set DKS key #{index} (top {:.2} mm, bottom {:.2} mm, trigger_original={trigger_original}) [{}].",
+        f64::from(slot.top_travel_um) / 1000.0,
+        f64::from(slot.bottom_travel_um) / 1000.0,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_clear_advanced(
+    hid_path: Option<&str>,
+    index: u8,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let keymap = client.clear_advanced_key(index)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    let updated = &keymap.keys[usize::from(index)];
+    if as_json {
+        print_json(updated);
+        return Ok(());
+    }
+
+    println!(
+        "Cleared advanced bind mode on key #{index} -> {:?} [{}].",
+        updated.bind_mode,
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_apply_preset(
+    hid_path: Option<&str>,
+    preset_id: &str,
+    enable_socd_ad: bool,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let snapshot = client.apply_game_preset(preset_id, enable_socd_ad)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&snapshot);
+        return Ok(());
+    }
+
+    println!(
+        "Applied preset '{preset_id}' (socd_ad={enable_socd_ad}) [{}].",
         if save { "saved to flash" } else { "RAM only" }
     );
     Ok(())

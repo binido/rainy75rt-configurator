@@ -5,14 +5,16 @@ Research status: `Confirmed`, `Documented`, `Inferred`, or `Unknown` (see
 protocol is involved, `Not applicable` for pure UI/static features, or
 `Documented (absent)` for features confirmed not to exist for this model.
 
-Implementation and test columns reflect the verified state after Phase 3 on
+Implementation and test columns reflect the verified state after Phase 4 on
 Linux (HID transport, protocol codec, confirmed `0x03` RAM writes with readback
-verification, confirmed `0x02` Save to flash, open JSON backup/restore, keymap
-editing for Main/Fn layers, and full global + per-key RGB lighting editing
-across `rainy75rt-core`, `rainy75rt-cli`, `src-tauri`, and the Svelte 5 UI).
-Hall-effect editing, SOCD/Combo/DKS writes, profile switching, calibration
+verification, confirmed `0x02` Save to flash, open schema v2 JSON backup and
+restore, Main/Fn keymap editing, global + per-key RGB editing, full 8-region
+Hall-effect performance editing with clean-room game presets, SOCD overrides
+and quick setup, and Combo/DKS 48-byte slot editing across `rainy75rt-core`,
+`rainy75rt-cli`, `src-tauri`, and the Svelte 5 UI). Profile switching (`0xC0`),
+profile renaming, continuous Key Tester streaming, switch body/calibration
 writes, resets, and firmware updates remain intentionally unimplemented until
-Phases 4–7.
+Phases 5–7.
 
 | Feature ID | Feature                                                    | Research status | Protocol status     | Implementation status                 | Test status                    |
 | ---------- | ---------------------------------------------------------- | --------------- | ------------------- | ------------------------------------- | ------------------------------ |
@@ -43,32 +45,32 @@ Phases 4–7.
 | F-KEY-13   | RAM write + explicit Save                                  | Confirmed       | Confirmed           | Implemented (`0x03` + `0x02`)         | Tested (mock + Linux hardware) |
 | F-KEY-14   | Fast key selection sets                                    | Documented      | Not applicable      | Implemented (All/WASD/Num/Alpha/Inv)  | Tested (Vitest)                |
 | F-KEY-15   | Keymap startup readback                                    | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
-| F-ADV-01   | Advanced keys tab / mode selector                          | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-SOCD-01  | SOCD per-key override layer                                | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-SOCD-02  | SOCD quick setup A-D / W-S                                 | Documented      | Documented          | Not started                           | Not tested                     |
+| F-ADV-01   | Advanced keys tab / mode selector                          | Documented      | Not applicable      | Implemented (SOCD / Combo / DKS)      | Verified (svelte-check/build)  |
+| F-SOCD-01  | SOCD per-key override layer                                | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
+| F-SOCD-02  | SOCD quick setup A-D / W-S                                 | Confirmed       | Confirmed           | Implemented (A-D & W-S opposing)      | Tested (mock + Linux hardware) |
 | F-SOCD-03  | SOCD priority modes                                        | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
-| F-SOCD-04  | SOCD info/warnings                                         | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-ADV-02   | Combo / group key (up to 4 keys, cover flag)               | Documented      | Documented          | Read-only mode flag implemented       | Tested (mock)                  |
-| F-ADV-03   | DKS (4 actions, trigger bands, travels, timings, cover)    | Documented      | Documented          | Read-only mode flag implemented       | Tested (mock)                  |
-| F-ADV-04   | Advanced key slot storage layout (48-byte slots)           | Confirmed       | Confirmed           | Constants documented/defined          | Not tested                     |
+| F-SOCD-04  | SOCD info/warnings                                         | Documented      | Not applicable      | Implemented (UI notice banner)        | Verified (svelte-check/build)  |
+| F-ADV-02   | Combo / group key (up to 4 keys, cover flag)               | Confirmed       | Confirmed           | Implemented (core, CLI, IPC, UI)      | Tested (mock + Linux hardware) |
+| F-ADV-03   | DKS (4 actions, trigger bands, travels, timings, cover)    | Confirmed       | Confirmed           | Implemented (core, CLI, IPC, UI)      | Tested (mock + Linux hardware) |
+| F-ADV-04   | Advanced key slot storage layout (48-byte slots)           | Confirmed       | Confirmed           | Implemented (codec + read/write)      | Tested (mock + Linux hardware) |
 | F-ADV-05   | Priority change firmware gate                              | Documented      | Not applicable      | Not applicable (absent on RT)         | Not applicable                 |
-| F-ADV-06   | Game key presets                                           | Documented      | Documented          | Not started                           | Not tested                     |
-| F-ADV-07   | Multi-key selection & editing                              | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-HE-01    | Per-key key mode (Normal/RT/RT-Pro)                        | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-02    | Normal actuation point                                     | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-03    | Normal release point                                       | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-04    | Normal ordering & equal toggle                             | Documented      | Documented          | Not started                           | Not tested                     |
-| F-HE-05    | RT trigger sensitivity                                     | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-06    | RT release sensitivity                                     | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-07    | RT top dead zone                                           | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-08    | RT bottom dead zone                                        | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-09    | RT <0.1 mm allowance & fine-step toggles                   | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-HE-10    | RT linked sensitivity slider                               | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-HE-11    | RT-Pro initial trigger distance                            | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-HE-12    | Low-threshold warning                                      | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-HE-13    | Performance write/readback verification                    | Documented      | Documented          | Not started                           | Not tested                     |
-| F-HE-14    | Per-key performance overlays                               | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-HE-15    | Multi-key performance editing                              | Documented      | Not applicable      | Not started                           | Not tested                     |
+| F-ADV-06   | Game key presets                                           | Documented      | Confirmed           | Implemented (4 clean-room presets)    | Tested (mock)                  |
+| F-ADV-07   | Multi-key selection & editing                              | Documented      | Not applicable      | Implemented (perf + per-key RGB)      | Verified (svelte-check/build)  |
+| F-HE-01    | Per-key key mode (Normal/RT/RT-Pro)                        | Confirmed       | Confirmed           | Implemented (mode-only + full write)  | Tested (mock + Linux hardware) |
+| F-HE-02    | Normal actuation point                                     | Confirmed       | Confirmed           | Implemented (0.10–3.30 mm)            | Tested (mock + Linux hardware) |
+| F-HE-03    | Normal release point                                       | Confirmed       | Confirmed           | Implemented (0.10–3.30 mm)            | Tested (mock + Linux hardware) |
+| F-HE-04    | Normal ordering & equal toggle                             | Documented      | Confirmed           | Implemented (core + UI auto <0.15mm)  | Tested (mock)                  |
+| F-HE-05    | RT trigger sensitivity                                     | Confirmed       | Confirmed           | Implemented (0.01–1.00 mm)            | Tested (mock + Linux hardware) |
+| F-HE-06    | RT release sensitivity                                     | Confirmed       | Confirmed           | Implemented (0.01–1.00 mm)            | Tested (mock + Linux hardware) |
+| F-HE-07    | RT top dead zone                                           | Confirmed       | Confirmed           | Implemented (0.00–1.00 mm)            | Tested (mock + Linux hardware) |
+| F-HE-08    | RT bottom dead zone                                        | Confirmed       | Confirmed           | Implemented (0.00–1.00 mm)            | Tested (mock + Linux hardware) |
+| F-HE-09    | RT <0.1 mm allowance & fine-step toggles                   | Documented      | Not applicable      | Implemented (0.005/0.010 mm + <0.1)   | Verified (svelte-check/build)  |
+| F-HE-10    | RT linked sensitivity slider                               | Documented      | Not applicable      | Implemented (linked/split toggle)     | Verified (svelte-check/build)  |
+| F-HE-11    | RT-Pro initial trigger distance                            | Confirmed       | Confirmed           | Implemented (0.10–3.30 mm)            | Tested (mock + Linux hardware) |
+| F-HE-12    | Low-threshold warning                                      | Documented      | Not applicable      | Implemented (UI banner + CLI warn)    | Verified (svelte-check/build)  |
+| F-HE-13    | Performance write/readback verification                    | Confirmed       | Confirmed           | Implemented (mandatory 8-region)      | Tested (mock + Linux hardware) |
+| F-HE-14    | Per-key performance overlays                               | Documented      | Not applicable      | Implemented (N/RT/PRO canvas badges)  | Verified (svelte-check/build)  |
+| F-HE-15    | Multi-key performance editing                              | Documented      | Not applicable      | Implemented (multi-select + presets)  | Tested (mock + Linux hardware) |
 | F-SW-01    | Fixed switch body per-key selection                        | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
 | F-SW-02    | Max 4 switch types limit                                   | Documented      | Not applicable      | Not started                           | Not tested                     |
 | F-SW-03    | Switch replacement warnings                                | Documented      | Not applicable      | Not started                           | Not tested                     |
@@ -111,8 +113,8 @@ Phases 4–7.
 | F-PRF-04   | Profile name editing                                       | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
 | F-PRF-05   | Profile switch & notification                              | Documented      | Documented          | Notify frame decode only              | Tested (mock)                  |
 | F-PRF-06   | Unsaved-change confirmation                                | Documented      | Not applicable      | Partial (unsaved banner + indicator)  | Verified (svelte-check/build)  |
-| F-IO-01    | Config export                                              | Confirmed       | Confirmed           | Partial (keymap + lighting JSON v1)   | Tested (mock + Linux hardware) |
-| F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Partial (keymap + lighting restore)   | Tested (mock + Linux hardware) |
+| F-IO-01    | Config export                                              | Confirmed       | Confirmed           | Implemented (schema v2 open JSON)     | Tested (mock + Linux hardware) |
+| F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Implemented (v1/v2 selective restore) | Tested (mock + Linux hardware) |
 | F-IO-03    | Export encryption & validation                             | Documented      | Documented          | Partial (PID/schema validation; open) | Tested (mock)                  |
 | F-SYS-01   | Save to flash                                              | Confirmed       | Confirmed           | Implemented (single TX + liveness)    | Tested (mock + idempotent HW)  |
 | F-SYS-02   | Reboot keyboard                                            | Documented      | Documented          | Not started                           | Not tested                     |
@@ -143,9 +145,13 @@ Phases 4–7.
    with 0 diffs, but cold power-cycle persistence of a mutated save (and
    whether auto-calibration/import require explicit Save) has not been
    physically power-cycled yet.
-3. **Profile banking** — whether all address regions are per-profile banks
-   selected by `currentConfig[0]`, or some are global; whether `currentConfig`
-   bytes 1–3/5–7/9–11 have meaning.
+3. **Profile banking (Partially resolved in Phase 4)** — live reads across
+   Profile #1 (`Mac`) and Profile #2 (`Windows`) confirmed that `0x8008xxxx`
+   regions (`key_map_fn`, `key_dynamic`, Hall-effect performance regions) are
+   banked per active profile in firmware while `0x8007xxxx` (`top_value`,
+   `bot_value`, `key_body`, `firmwareVersion`, `currentConfig`,
+   `key_configName`) remain device-global. `currentConfig` bytes 1–3/5–7/9–11
+   and `0xC0` switch timing remain to be verified in Phase 5.
 4. **Calibration stream** — exact `0xFE` start/stop response/stream duration
    and whether 979-byte averaged frames are emitted outside calibration.
 5. **DKS trigger-band semantics** — exact firmware meaning of trigger modes

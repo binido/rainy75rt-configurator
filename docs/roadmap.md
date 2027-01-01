@@ -147,33 +147,36 @@ hardware.
 
 ---
 
-## Phase 4 — Advanced Hall-Effect Features
+## Phase 4 — Advanced Hall-Effect Features (Complete on Linux)
 
 **Priority:** P1 | **Dependencies:** Phase 3
 
 ### Tasks
 
-- [ ] Implement per-key mode editing (Normal / RT / RT-Pro) and all 8 performance regions with mandatory 8-region readback verification — `F-HE-01`..`F-HE-15`
-- [ ] Implement Normal ordering rules (`isEqual` toggle, `<0.15 mm` auto-link), RT precision toggles (`<0.1 mm`, `0.005 mm` step), linked sensitivity slider, and low-threshold instability warning — `F-HE-04`, `F-HE-09`, `F-HE-10`, `F-HE-12`
-- [ ] Implement SOCD per-key override layer (`key_map_cover`) and A-D / W-S quick setup with anti-cheat notice — `F-SOCD-01`, `F-SOCD-02`, `F-SOCD-04`
-- [ ] Implement Combo/Group keys (mode 1, up to 4 keycodes, original-key cover flag) — `F-ADV-01`, `F-ADV-02`, `F-ADV-04`
-- [ ] Implement DKS (mode 2, 48-byte slot layout, 4 actions × 4 trigger bands, top/bottom travel, press/delay/random timings, validation) — `F-ADV-03`, `F-ADV-04`, `F-ADV-07`
-- [ ] Implement open-source game key presets (clean-room default curves for FPS/MOBA, separate from proprietary vendor arrays) — `F-ADV-06`
+- [x] Implement per-key mode editing (Normal / RT / RT-Pro) and all 8 performance regions with mandatory 8-region readback verification — `F-HE-01`..`F-HE-15`
+- [x] Implement Normal ordering rules (`isEqual` toggle, `<0.15 mm` auto-link), RT precision toggles (`<0.1 mm`, `0.005 mm` step), linked sensitivity slider, and low-threshold instability warning — `F-HE-04`, `F-HE-09`, `F-HE-10`, `F-HE-12`
+- [x] Implement SOCD per-key override layer (`key_map_cover`) and A-D / W-S quick setup with anti-cheat notice — `F-SOCD-01`, `F-SOCD-02`, `F-SOCD-04`
+- [x] Implement Combo/Group keys (mode 1, up to 4 keycodes, original-key cover flag) — `F-ADV-01`, `F-ADV-02`, `F-ADV-04`
+- [x] Implement DKS (mode 2, 48-byte slot layout, 4 actions × 4 trigger bands, top/bottom travel, press/delay/random timings, validation) — `F-ADV-03`, `F-ADV-04`, `F-ADV-07`
+- [x] Implement open-source game key presets (4 clean-room starter presets with optional A-D SOCD, separate from proprietary vendor arrays) — `F-ADV-06`
+- [x] Upgrade lossless open JSON backup/restore to schema v2 (covering keymap, lighting, all 8 performance regions, SOCD, bind modes, and active 48-byte Combo/DKS slots, backward-compatible with v1) — `F-IO-01`, `F-IO-02`
 
-### Technical Risks
+### Technical Risks & Remaining Manual Checks
 
-- Exact firmware semantics of DKS trigger-mode values `0`/`1`/`2` and `×8`
-  timing ticks require controlled hardware testing (requires user approval).
+- RAM write and readback for all 8 performance regions, SOCD A-D/W-S, Combo,
+  and 48-byte DKS slots are hardware-verified on Linux (`v0.0.43`); physical
+  key-press actuation testing of DKS trigger-mode values `0`/`1`/`2` and `×8`
+  timing ticks remains manual verification.
 
 ### Hardware Verification
 
-- Verify actuation, RT trigger/release, dead zones, SOCD A-D override, Combo,
-  and DKS slots on physical keyboard with backup/restore.
+- Opt-in hardware test (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`) verified mode-only + full 8-region Hall-effect RT-Pro round-trips, SOCD A-D & W-S opposing writes, Combo mode 1, DKS mode 2 48-byte slots, and full schema v2 restore bit-for-bit equal to original state on Linux x86_64 (`0.66 s`).
+- Observed live firmware banking between Profile #1 (`Mac`) and Profile #2 (`Windows`), confirming `0x8008xxxx` is per-profile while `0x8007xxxx` is device-global.
 
 ### Exit Criteria
 
 - Full Hall-effect performance, SOCD, Combo, and DKS editing verified end-to-end
-  with mock and physical hardware tests.
+  with mock and reversible physical hardware tests on Linux.
 
 ---
 

@@ -1,13 +1,17 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::backup::{BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup};
+use crate::backup::{
+    AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
+    BackupRestoreScope, ConfigBackup, PerformanceBackupRegions,
+};
 use crate::error::{Error, TransportError};
 use crate::keycodes::is_supported_keycode;
 use crate::model::{
-    CalibrationConfig, DetectedDevice, DeviceSnapshot, DeviceSummary, FirmwareVersion, KeyLayer,
-    KeyRgb, KeymapConfig, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate,
-    PerformanceConfig, ProfileState, SwitchType, TelemetryFrame,
+    AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DetectedDevice, DeviceSnapshot,
+    DeviceSummary, DksKeyConfig, FirmwareVersion, KeyLayer, KeyRgb, KeymapConfig, LightingConfig,
+    LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState,
+    SocdQuickPair, SwitchType, TelemetryFrame,
 };
 use crate::protocol::frame::{
     InboundFrame, decode_input_report, encode_heartbeat_request, encode_read_request,
@@ -16,19 +20,24 @@ use crate::protocol::frame::{
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
     ADDR_LIGHT_SATURATION, ADDR_LIGHT_SLEEP_TIME, ADDR_LIGHT_SPEED, ADDR_RGB_ENABLE,
-    ADDR_RGB_FN_ENABLE, ADDR_TACTILE_LIGHT, ADDR_WIN_LOCK_STATE, MemoryRegion,
-    REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE, REGION_CURRENT_CONFIG, REGION_FIRMWARE_VERSION,
-    REGION_KEY_BIND_MODE, REGION_KEY_BODY, REGION_KEY_BOTTOM_DEAD, REGION_KEY_CONFIG_NAME,
-    REGION_KEY_DYNAMIC, REGION_KEY_MAP, REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN,
-    REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN, REGION_KEY_PRESS, REGION_KEY_PRESS_PRO,
-    REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB, REGION_KEY_RGB_MODE,
-    REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT, REGION_TOP_VALUE,
-    decode_calibration_config, decode_firmware_version, decode_keymap_config,
-    decode_lighting_config, decode_performance_config, decode_profile_state, decode_switch_bodies,
-    encode_dynamic_effect_option, encode_per_key_lighting, key_slot_address, validate_brightness,
-    validate_sleep_timeout,
+    ADDR_RGB_FN_ENABLE, ADDR_TACTILE_LIGHT, ADDR_WIN_LOCK_STATE, BIND_KEY_SETTING_SLOT_LEN,
+    MemoryRegion, REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE, REGION_CURRENT_CONFIG,
+    REGION_FIRMWARE_VERSION, REGION_KEY_BIND_MODE, REGION_KEY_BODY, REGION_KEY_BOTTOM_DEAD,
+    REGION_KEY_CONFIG_NAME, REGION_KEY_DYNAMIC, REGION_KEY_MAP, REGION_KEY_MAP_COVER,
+    REGION_KEY_MAP_FN, REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN, REGION_KEY_PRESS,
+    REGION_KEY_PRESS_PRO, REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB,
+    REGION_KEY_RGB_MODE, REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT,
+    REGION_TOP_VALUE, bind_mode_address, bind_setting_address, build_game_preset,
+    decode_advanced_key_slot, decode_calibration_config, decode_firmware_version,
+    decode_keymap_config, decode_lighting_config, decode_performance_config, decode_profile_state,
+    decode_switch_bodies, encode_combo_slot_parts, encode_dks_slot, encode_dynamic_effect_option,
+    encode_per_key_lighting, encode_performance_regions, key_slot_address, socd_slot_address,
+    validate_brightness, validate_normal_ordering, validate_sleep_timeout,
 };
-use crate::protocol::{KEY_COUNT, KEYCODE_EMPTY, PRODUCT_ID, VENDOR_ID};
+use crate::protocol::{
+    KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W, PRODUCT_ID, SOCD_INDEX_A,
+    SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
+};
 use crate::transport::{HidTransport, HidapiTransport};
 
 /// Timing and retry policy for serialized HID protocol transactions.
@@ -395,6 +404,250 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         )
     }
 
+    /// Writes a full 81-key performance config across all 8 regions with readback verification.
+    pub fn set_performance_config(
+        &mut self,
+        config: &PerformanceConfig,
+        allow_equal_normal: bool,
+    ) -> Result<PerformanceConfig, Error> {
+        for idx in 0..KEY_COUNT {
+            if let (Some(&press), Some(&ret)) = (
+                config.normal_press_um.get(idx),
+                config.normal_return_um.get(idx),
+            ) {
+                validate_normal_ordering(idx, press, ret, allow_equal_normal)?;
+            }
+        }
+        self.write_performance_regions_verified(config)?;
+        self.read_performance_config()
+    }
+
+    /// Updates one or more keys' Hall-effect settings in RAM with mandatory readback verification.
+    pub fn apply_performance_update(
+        &mut self,
+        update: &PerformanceUpdate,
+    ) -> Result<PerformanceConfig, Error> {
+        if update.key_indices.is_empty() {
+            return Err(Error::InvalidParameter(
+                "select at least one key for performance update".to_owned(),
+            ));
+        }
+        for &key_index in &update.key_indices {
+            if usize::from(key_index) >= KEY_COUNT {
+                return Err(Error::InvalidParameter(format!(
+                    "key index {key_index} out of range 0..{KEY_COUNT}"
+                )));
+            }
+        }
+
+        let has_distance_fields = update.normal_press_um.is_some()
+            || update.normal_return_um.is_some()
+            || update.rt_press_um.is_some()
+            || update.rt_return_um.is_some()
+            || update.top_dead_zone_um.is_some()
+            || update.bottom_dead_zone_um.is_some()
+            || update.rt_pro_initial_press_um.is_some();
+
+        if update.mode.is_none() && !has_distance_fields {
+            return Err(Error::InvalidParameter(
+                "performance update must change at least one field".to_owned(),
+            ));
+        }
+
+        let mut current = self.read_performance_config()?;
+
+        // Mode-only updates write only key_property (81 B), matching firmware protocol.
+        if !has_distance_fields {
+            let mode = update.mode.expect("checked above");
+            let raw = mode.to_raw().ok_or_else(|| {
+                Error::InvalidParameter(format!("cannot write unknown key mode {mode:?}"))
+            })?;
+            let mut prop = [0u8; KEY_COUNT];
+            for (idx, existing) in current.modes.iter().enumerate() {
+                prop[idx] = existing.to_raw().ok_or_else(|| {
+                    Error::InvalidParameter(format!(
+                        "existing key mode {existing:?} at index {idx} cannot be written"
+                    ))
+                })?;
+            }
+            for &key_index in &update.key_indices {
+                prop[usize::from(key_index)] = raw;
+            }
+            self.write_and_verify(REGION_KEY_PROPERTY.address, &prop)?;
+            return self.read_performance_config();
+        }
+
+        for &key_index in &update.key_indices {
+            let idx = usize::from(key_index);
+            if let Some(mode) = update.mode {
+                current.modes[idx] = mode;
+            }
+            if let Some(v) = update.normal_press_um {
+                current.normal_press_um[idx] = v;
+            }
+            if let Some(v) = update.normal_return_um {
+                current.normal_return_um[idx] = v;
+            }
+            if let Some(v) = update.rt_press_um {
+                current.rt_press_um[idx] = v;
+            }
+            if let Some(v) = update.rt_return_um {
+                current.rt_return_um[idx] = v;
+            }
+            if let Some(v) = update.top_dead_zone_um {
+                current.top_dead_zone_um[idx] = v;
+            }
+            if let Some(v) = update.bottom_dead_zone_um {
+                current.bottom_dead_zone_um[idx] = v;
+            }
+            if let Some(v) = update.rt_pro_initial_press_um {
+                current.rt_pro_initial_press_um[idx] = v;
+            }
+            if update.normal_press_um.is_some() || update.normal_return_um.is_some() {
+                validate_normal_ordering(
+                    idx,
+                    current.normal_press_um[idx],
+                    current.normal_return_um[idx],
+                    update.allow_equal_normal,
+                )?;
+            }
+        }
+
+        self.write_performance_regions_verified(&current)?;
+        self.read_performance_config()
+    }
+
+    fn write_performance_regions_verified(
+        &mut self,
+        perf: &PerformanceConfig,
+    ) -> Result<(), Error> {
+        let encoded = encode_performance_regions(perf)?;
+        self.write_and_verify(REGION_KEY_PROPERTY.address, &encoded.property)?;
+        self.write_and_verify(REGION_KEY_NORMAL_PRESS.address, &encoded.normal_press)?;
+        self.write_and_verify(REGION_KEY_NORMAL_RETURN.address, &encoded.normal_return)?;
+        self.write_and_verify(REGION_KEY_PRESS.address, &encoded.rt_press)?;
+        self.write_and_verify(REGION_KEY_RETURN.address, &encoded.rt_return)?;
+        self.write_and_verify(REGION_KEY_TOP_DEAD.address, &encoded.top_dead)?;
+        self.write_and_verify(REGION_KEY_BOTTOM_DEAD.address, &encoded.bottom_dead)?;
+        self.write_and_verify(REGION_KEY_PRESS_PRO.address, &encoded.rt_pro_press)?;
+        Ok(())
+    }
+
+    /// Writes one SOCD override keycode (`key_map_cover`) in RAM and verifies readback.
+    pub fn set_socd_override(
+        &mut self,
+        key_index: u8,
+        keycode: i16,
+    ) -> Result<KeymapConfig, Error> {
+        if keycode != KEYCODE_EMPTY && !is_supported_keycode(keycode) {
+            return Err(Error::InvalidParameter(format!(
+                "SOCD keycode {keycode} is not in the Rainy 75 RT supported catalog"
+            )));
+        }
+        let addr = socd_slot_address(key_index)?;
+        self.write_and_verify(addr, &keycode.to_le_bytes())?;
+        self.read_keymap_config()
+    }
+
+    /// Clears one key's SOCD override (`KEYCODE_EMPTY`) in RAM and verifies readback.
+    pub fn clear_socd_override(&mut self, key_index: u8) -> Result<KeymapConfig, Error> {
+        self.set_socd_override(key_index, KEYCODE_EMPTY)
+    }
+
+    /// Applies Rainy 75 RT opposing-key SOCD quick setup (`A-D` or `W-S`) in RAM.
+    pub fn apply_socd_quick_setup(&mut self, pair: SocdQuickPair) -> Result<KeymapConfig, Error> {
+        let (first_idx, first_code, second_idx, second_code) = match pair {
+            SocdQuickPair::Ad => (SOCD_INDEX_A, KEYCODE_D, SOCD_INDEX_D, KEYCODE_A),
+            SocdQuickPair::Ws => (SOCD_INDEX_W, KEYCODE_S, SOCD_INDEX_S, KEYCODE_W),
+        };
+        let addr1 = socd_slot_address(first_idx)?;
+        let addr2 = socd_slot_address(second_idx)?;
+        self.write_and_verify(addr1, &first_code.to_le_bytes())?;
+        self.write_and_verify(addr2, &second_code.to_le_bytes())?;
+        self.read_keymap_config()
+    }
+
+    /// Clears all 81 SOCD overrides (`key_map_cover`) in RAM and verifies readback.
+    pub fn clear_all_socd_overrides(&mut self) -> Result<KeymapConfig, Error> {
+        let mut buf = [0u8; KEY_COUNT * 2];
+        let empty = KEYCODE_EMPTY.to_le_bytes();
+        for chunk in buf.as_chunks_mut::<2>().0 {
+            *chunk = empty;
+        }
+        self.write_and_verify(REGION_KEY_MAP_COVER.address, &buf)?;
+        self.read_keymap_config()
+    }
+
+    /// Reads one key's `key_bind_mode` and 48-byte `bind_key_setting` slot.
+    pub fn read_advanced_key_slot(&mut self, key_index: u8) -> Result<AdvancedKeySlot, Error> {
+        let mode_addr = bind_mode_address(key_index)?;
+        let slot_addr = bind_setting_address(key_index)?;
+        let mode_bytes = self.read_raw(mode_addr, 1)?;
+        let slot_bytes = self.read_raw(slot_addr, BIND_KEY_SETTING_SLOT_LEN)?;
+        decode_advanced_key_slot(key_index, BindMode::from_raw(mode_bytes[0]), &slot_bytes)
+    }
+
+    /// Configures a Combo (mode 1) binding on `key_index` in RAM with readback verification.
+    pub fn set_combo_key(
+        &mut self,
+        key_index: u8,
+        config: &ComboKeyConfig,
+    ) -> Result<(KeymapConfig, AdvancedKeySlot), Error> {
+        let mode_addr = bind_mode_address(key_index)?;
+        let slot_base = bind_setting_address(key_index)?;
+        let (keycode_bytes, cover) = encode_combo_slot_parts(config)?;
+
+        self.write_and_verify(mode_addr, &[1])?;
+        self.write_and_verify(slot_base + 16, &keycode_bytes)?;
+        self.write_and_verify(slot_base + 47, &[cover])?;
+
+        let keymap = self.read_keymap_config()?;
+        let slot = self.read_advanced_key_slot(key_index)?;
+        Ok((keymap, slot))
+    }
+
+    /// Configures a DKS (mode 2) 48-byte binding on `key_index` in RAM with readback verification.
+    pub fn set_dks_key(
+        &mut self,
+        key_index: u8,
+        config: &DksKeyConfig,
+    ) -> Result<(KeymapConfig, AdvancedKeySlot), Error> {
+        let mode_addr = bind_mode_address(key_index)?;
+        let slot_base = bind_setting_address(key_index)?;
+        let slot_bytes = encode_dks_slot(config)?;
+
+        self.write_and_verify(mode_addr, &[2])?;
+        self.write_and_verify(slot_base, &slot_bytes)?;
+
+        let keymap = self.read_keymap_config()?;
+        let slot = self.read_advanced_key_slot(key_index)?;
+        Ok((keymap, slot))
+    }
+
+    /// Resets one key's advanced bind mode (`key_bind_mode`) back to Normal (`0`) in RAM.
+    pub fn clear_advanced_key(&mut self, key_index: u8) -> Result<KeymapConfig, Error> {
+        let mode_addr = bind_mode_address(key_index)?;
+        self.write_and_verify(mode_addr, &[0])?;
+        self.read_keymap_config()
+    }
+
+    /// Applies one clean-room starter game preset across performance and SOCD regions in RAM.
+    pub fn apply_game_preset(
+        &mut self,
+        preset_id: &str,
+        enable_socd_ad: bool,
+    ) -> Result<DeviceSnapshot, Error> {
+        let (perf, socd_codes) = build_game_preset(preset_id, enable_socd_ad)?;
+        self.write_performance_regions_verified(&perf)?;
+
+        let mut socd_bytes = [0u8; KEY_COUNT * 2];
+        for (idx, code) in socd_codes.iter().enumerate() {
+            socd_bytes[idx * 2..idx * 2 + 2].copy_from_slice(&code.to_le_bytes());
+        }
+        self.write_and_verify(REGION_KEY_MAP_COVER.address, &socd_bytes)?;
+        self.read_full_snapshot()
+    }
+
     /// Reads the per-key magnetic switch types (`0x80070144`).
     pub fn read_switch_bodies(&mut self) -> Result<Vec<SwitchType>, Error> {
         let raw = self.read_region(REGION_KEY_BODY)?;
@@ -503,7 +756,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         self.set_per_key_lighting(&current.per_key)
     }
 
-    /// Captures a lossless open JSON backup of keymap and lighting regions.
+    /// Captures a lossless open JSON backup of keymap, lighting, performance, and advanced regions.
     pub fn export_backup(&mut self) -> Result<ConfigBackup, Error> {
         let firmware = self.read_firmware_version()?;
         let profiles = self.read_profile_state()?;
@@ -513,6 +766,34 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             .map(|slot| slot.name.clone())
             .unwrap_or_default();
 
+        let performance = PerformanceBackupRegions {
+            key_property: self.read_region(REGION_KEY_PROPERTY)?,
+            key_normal_press: self.read_region(REGION_KEY_NORMAL_PRESS)?,
+            key_normal_return: self.read_region(REGION_KEY_NORMAL_RETURN)?,
+            key_press: self.read_region(REGION_KEY_PRESS)?,
+            key_return: self.read_region(REGION_KEY_RETURN)?,
+            key_top_dead: self.read_region(REGION_KEY_TOP_DEAD)?,
+            key_bottom_dead: self.read_region(REGION_KEY_BOTTOM_DEAD)?,
+            key_press_pro: self.read_region(REGION_KEY_PRESS_PRO)?,
+        };
+
+        let key_map_cover = self.read_region(REGION_KEY_MAP_COVER)?;
+        let key_bind_mode = self.read_region(REGION_KEY_BIND_MODE)?;
+        let mut bind_slots = Vec::new();
+        for (idx, &mode_raw) in key_bind_mode.iter().enumerate() {
+            if mode_raw == 1 || mode_raw == 2 {
+                let key_index = idx as u8;
+                let slot_addr = bind_setting_address(key_index)?;
+                let bytes = self.read_raw(slot_addr, BIND_KEY_SETTING_SLOT_LEN)?;
+                bind_slots.push(AdvancedSlotBackup { key_index, bytes });
+            }
+        }
+        let advanced = AdvancedBackupRegions {
+            key_map_cover,
+            key_bind_mode,
+            bind_slots,
+        };
+
         let regions = BackupRegions {
             key_map: self.read_region(REGION_KEY_MAP)?,
             key_map_fn: self.read_region(REGION_KEY_MAP_FN)?,
@@ -521,6 +802,8 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             key_rgb_public: self.read_region(REGION_KEY_RGB_PUBLIC)?,
             key_dynamic: self.read_region(REGION_KEY_DYNAMIC)?,
             tactile_light: self.read_region(REGION_TACTILE_LIGHT)?,
+            performance: Some(performance),
+            advanced: Some(advanced),
         };
 
         let backup = ConfigBackup {
@@ -545,9 +828,20 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         save: bool,
     ) -> Result<DeviceSnapshot, Error> {
         backup.validate()?;
-        if !scope.keymap && !scope.lighting {
+        if !scope.keymap && !scope.lighting && !scope.performance && !scope.advanced {
             return Err(Error::InvalidParameter(
-                "select at least one backup section (keymap or lighting) to restore".to_owned(),
+                "select at least one backup section to restore".to_owned(),
+            ));
+        }
+
+        if scope.performance && backup.regions.performance.is_none() {
+            return Err(Error::InvalidParameter(
+                "backup file does not contain performance regions (schema v1)".to_owned(),
+            ));
+        }
+        if scope.advanced && backup.regions.advanced.is_none() {
+            return Err(Error::InvalidParameter(
+                "backup file does not contain advanced key regions (schema v1)".to_owned(),
             ));
         }
 
@@ -564,6 +858,28 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             )?;
             self.write_and_verify(REGION_KEY_DYNAMIC.address, &backup.regions.key_dynamic)?;
             self.write_and_verify(REGION_TACTILE_LIGHT.address, &backup.regions.tactile_light)?;
+        }
+        if scope.performance
+            && let Some(perf) = &backup.regions.performance
+        {
+            self.write_and_verify(REGION_KEY_PROPERTY.address, &perf.key_property)?;
+            self.write_and_verify(REGION_KEY_NORMAL_PRESS.address, &perf.key_normal_press)?;
+            self.write_and_verify(REGION_KEY_NORMAL_RETURN.address, &perf.key_normal_return)?;
+            self.write_and_verify(REGION_KEY_PRESS.address, &perf.key_press)?;
+            self.write_and_verify(REGION_KEY_RETURN.address, &perf.key_return)?;
+            self.write_and_verify(REGION_KEY_TOP_DEAD.address, &perf.key_top_dead)?;
+            self.write_and_verify(REGION_KEY_BOTTOM_DEAD.address, &perf.key_bottom_dead)?;
+            self.write_and_verify(REGION_KEY_PRESS_PRO.address, &perf.key_press_pro)?;
+        }
+        if scope.advanced
+            && let Some(adv) = &backup.regions.advanced
+        {
+            self.write_and_verify(REGION_KEY_MAP_COVER.address, &adv.key_map_cover)?;
+            self.write_and_verify(REGION_KEY_BIND_MODE.address, &adv.key_bind_mode)?;
+            for slot in &adv.bind_slots {
+                let addr = bind_setting_address(slot.key_index)?;
+                self.write_and_verify(addr, &slot.bytes)?;
+            }
         }
         if save {
             self.save_to_flash()?;

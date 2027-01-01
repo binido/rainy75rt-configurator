@@ -68,6 +68,15 @@ impl KeyMode {
             other => Self::Unknown(other),
         }
     }
+
+    pub fn to_raw(self) -> Option<u8> {
+        match self {
+            Self::Normal => Some(0),
+            Self::RapidTrigger => Some(1),
+            Self::RapidTriggerPro => Some(2),
+            Self::Unknown(_) => None,
+        }
+    }
 }
 
 /// Per-key advanced bind mode (`key_bind_mode`).
@@ -87,6 +96,15 @@ impl BindMode {
             1 => Self::Combo,
             2 => Self::Dks,
             other => Self::Unknown(other),
+        }
+    }
+
+    pub fn to_raw(self) -> Option<u8> {
+        match self {
+            Self::Normal => Some(0),
+            Self::Combo => Some(1),
+            Self::Dks => Some(2),
+            Self::Unknown(_) => None,
         }
     }
 }
@@ -354,7 +372,125 @@ pub struct PerKeyLightingUpdate {
     pub color: RgbColor,
 }
 
-/// Full read-only configuration snapshot read from the connected Rainy 75 RT.
+/// Partial Hall-effect performance update applied to one or more key indices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceUpdate {
+    pub key_indices: Vec<u8>,
+    pub mode: Option<KeyMode>,
+    pub normal_press_um: Option<u16>,
+    pub normal_return_um: Option<u16>,
+    #[serde(default)]
+    pub allow_equal_normal: bool,
+    pub rt_press_um: Option<u16>,
+    pub rt_return_um: Option<u16>,
+    pub top_dead_zone_um: Option<u16>,
+    pub bottom_dead_zone_um: Option<u16>,
+    pub rt_pro_initial_press_um: Option<u16>,
+}
+
+/// Built-in opposing-key SOCD quick-setup pair for Rainy 75 RT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SocdQuickPair {
+    Ad,
+    Ws,
+}
+
+/// Trigger band mode for one of the four travel zones in a DKS action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DksTriggerMode {
+    Off,
+    Long,
+    Short,
+}
+
+impl DksTriggerMode {
+    pub fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Off),
+            1 => Some(Self::Long),
+            2 => Some(Self::Short),
+            _ => None,
+        }
+    }
+
+    pub fn to_raw(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::Long => 1,
+            Self::Short => 2,
+        }
+    }
+}
+
+/// Decoded action entry read from a 48-byte DKS slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DksAction {
+    pub keycode: i16,
+    pub label: String,
+    pub bands: [DksTriggerMode; 4],
+}
+
+/// Action entry supplied when configuring a DKS slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DksActionInput {
+    pub keycode: i16,
+    pub bands: [DksTriggerMode; 4],
+}
+
+/// Configuration for a Combo (group key, mode 1) binding on one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComboKeyConfig {
+    pub keycodes: [i16; 4],
+    pub trigger_original: bool,
+}
+
+/// Configuration for a Dynamic Keystroke (DKS, mode 2) binding on one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DksKeyConfig {
+    pub actions: [DksActionInput; 4],
+    pub top_travel_um: u16,
+    pub bottom_travel_um: u16,
+    pub single_press_time: u16,
+    pub delay_time: u16,
+    pub random_delay_time: u16,
+    pub trigger_original: bool,
+}
+
+/// Decoded 48-byte advanced key binding slot (`0x80080D00 + 48 * key_index`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedKeySlot {
+    pub key_index: u8,
+    pub bind_mode: BindMode,
+    pub trigger_original: bool,
+    pub combo_keycodes: [i16; 4],
+    pub combo_labels: [String; 4],
+    pub dks_actions: [DksAction; 4],
+    pub top_travel_um: u16,
+    pub bottom_travel_um: u16,
+    pub single_press_time: u16,
+    pub delay_time: u16,
+    pub random_delay_time: u16,
+}
+
+/// Clean-room starter game preset metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamePresetInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub supports_socd_ad: bool,
+}
+
+/// Full configuration snapshot read from the connected Rainy 75 RT.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSnapshot {

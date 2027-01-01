@@ -1,12 +1,18 @@
 <script lang="ts">
   import { RAINY75RT_ROWS, rgbToHex } from "$lib/layout.js";
-  import type { KeyEntry, KeyLayer, KeyRgb } from "$lib/types.js";
+  import type {
+    KeyEntry,
+    KeyLayer,
+    KeyRgb,
+    PerformanceConfig,
+  } from "$lib/types.js";
 
   interface Props {
     keys: KeyEntry[];
-    mode: "keymap" | "lighting";
+    mode: "keymap" | "lighting" | "performance" | "advanced";
     layer?: KeyLayer;
     perKeyRgb?: KeyRgb[];
+    performance?: PerformanceConfig;
     selectedIndices: number[];
     onSelect: (index: number) => void;
     onClear?: (index: number) => void;
@@ -17,6 +23,7 @@
     mode,
     layer = "main",
     perKeyRgb = [],
+    performance,
     selectedIndices,
     onSelect,
     onClear,
@@ -31,6 +38,53 @@
     return entry.mainCode === 1000 ? "-" : entry.mainLabel;
   }
 
+  function formatMmShort(um: number): string {
+    return (um / 1000).toFixed(2);
+  }
+
+  function perfOverlay(index: number): {
+    badge: string;
+    detail: string;
+    accent: boolean;
+  } | null {
+    if (!performance) return null;
+    const keyMode = performance.modes[index];
+    if (!keyMode) return null;
+    if (keyMode.kind === "rapidTrigger") {
+      return {
+        badge: "RT",
+        detail: `${formatMmShort(performance.rtPressUm[index])}/${formatMmShort(performance.rtReturnUm[index])}`,
+        accent: true,
+      };
+    }
+    if (keyMode.kind === "rapidTriggerPro") {
+      return {
+        badge: "PRO",
+        detail: `${formatMmShort(performance.rtProInitialPressUm[index])}`,
+        accent: true,
+      };
+    }
+    return {
+      badge: "N",
+      detail: `${formatMmShort(performance.normalPressUm[index])}`,
+      accent: false,
+    };
+  }
+
+  function advancedBadge(entry: KeyEntry | undefined): string | null {
+    if (!entry) return null;
+    const parts: string[] = [];
+    if (entry.socdOverrideCode !== 1000) {
+      parts.push(`>${entry.socdOverrideLabel}`);
+    }
+    if (entry.bindMode.kind === "combo") {
+      parts.push("MK");
+    } else if (entry.bindMode.kind === "dks") {
+      parts.push("DKS");
+    }
+    return parts.length > 0 ? parts.join(" ") : null;
+  }
+
   const renderedRows = $derived(
     RAINY75RT_ROWS.map((row) =>
       row.map((slot) => {
@@ -39,7 +93,9 @@
         const isSelected = selectedSet.has(slot.index);
         const isFixedFn =
           mode === "keymap" && layer === "fn" && Boolean(entry?.fnFixed);
-        return { slot, entry, rgb, isSelected, isFixedFn };
+        const perf = mode === "performance" ? perfOverlay(slot.index) : null;
+        const adv = mode === "advanced" ? advancedBadge(entry) : null;
+        return { slot, entry, rgb, isSelected, isFixedFn, perf, adv };
       }),
     ),
   );
@@ -87,6 +143,23 @@
                 <span class="font-mono text-[9px] text-muted-foreground">
                   {cell.rgb.mode.kind === "static" ? "ST" : "DL"}
                 </span>
+              </span>
+            {:else if mode === "performance" && cell.perf}
+              <span
+                class={`max-w-full truncate font-mono text-[9px] ${
+                  cell.perf.accent
+                    ? "font-semibold text-primary"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {cell.perf.badge}
+                {cell.perf.detail}
+              </span>
+            {:else if mode === "advanced" && cell.adv}
+              <span
+                class="max-w-full truncate font-mono text-[9px] font-semibold text-primary"
+              >
+                {cell.adv}
               </span>
             {:else}
               <span class="font-mono text-[9px] text-muted-foreground">

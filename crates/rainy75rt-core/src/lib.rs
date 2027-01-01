@@ -9,21 +9,31 @@ pub mod transport;
 #[cfg(test)]
 mod tests;
 
-pub use backup::{BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup};
+pub use backup::{
+    AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
+    BackupRestoreScope, ConfigBackup, PerformanceBackupRegions,
+};
 pub use client::{ClientConfig, Rainy75RtClient};
 pub use error::{Error, TransportError};
 pub use keycodes::{KeycodeCategory, KeycodeInfo, is_supported_keycode, supported_keycodes};
 pub use model::{
-    BindMode, CalibrationConfig, DetectedDevice, DeviceSnapshot, DeviceSummary, DynamicEffect,
-    DynamicEffectPreset, FirmwareVersion, KeyEntry, KeyLayer, KeyMode, KeyRgb, KeymapConfig,
-    LedMode, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig,
-    ProfileSlot, ProfileState, RgbColor, SwitchType, TelemetryFrame,
+    AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DetectedDevice, DeviceSnapshot,
+    DeviceSummary, DksAction, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
+    DynamicEffectPreset, FirmwareVersion, GamePresetInfo, KeyEntry, KeyLayer, KeyMode, KeyRgb,
+    KeymapConfig, LedMode, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate,
+    PerformanceConfig, PerformanceUpdate, ProfileSlot, ProfileState, RgbColor, SocdQuickPair,
+    SwitchType, TelemetryFrame,
 };
 pub use protocol::memory::{
-    ALLOWED_SLEEP_TIMEOUTS_SECS, FN_FIXED_KEY_INDICES, dynamic_effect_presets,
+    ALLOWED_SLEEP_TIMEOUTS_SECS, FN_FIXED_KEY_INDICES, dynamic_effect_presets, game_presets,
 };
 pub use protocol::{
-    BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, KEY_COUNT, KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE,
-    LED_COUNT, PRODUCT_ID, PROFILE_COUNT, REPORT_SIZE, USAGE_ID, USAGE_PAGE, VENDOR_ID,
+    BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
+    DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TOP_MAX_UM, DKS_TOP_MIN_UM, KEY_COUNT,
+    KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE, LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM,
+    NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM, NORMAL_TRAVEL_MIN_UM, PRODUCT_ID, PROFILE_COUNT,
+    REPORT_SIZE, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM,
+    RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, RT_SENSITIVITY_WARN_UM, USAGE_ID, USAGE_PAGE,
+    VENDOR_ID,
 };
 pub use transport::{HidTransport, HidapiTransport, enumerate_devices};

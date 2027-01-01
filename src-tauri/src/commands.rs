@@ -1,14 +1,24 @@
 use std::sync::Arc;
 
 use rainy75rt_core::{
-    BackupRestoreScope, ConfigBackup, DetectedDevice, DeviceSnapshot, DeviceSummary,
-    DynamicEffectPreset, Error, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig,
-    LightingGlobalUpdate, PerKeyLightingUpdate, Rainy75RtClient, dynamic_effect_presets,
-    enumerate_devices, supported_keycodes,
+    AdvancedKeySlot, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DetectedDevice,
+    DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error, GamePresetInfo,
+    KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig, LightingGlobalUpdate,
+    PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, Rainy75RtClient, SocdQuickPair,
+    dynamic_effect_presets, enumerate_devices, game_presets, supported_keycodes,
 };
+use serde::Serialize;
 use tauri::State;
 
 use crate::state::{AppState, ConnectedSession, ConnectionStatus, IpcError};
+
+/// Combined result returned after updating a Combo or DKS advanced key slot.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedKeyMutationResult {
+    pub keymap: KeymapConfig,
+    pub slot: AdvancedKeySlot,
+}
 
 async fn run_blocking<T, F>(f: F) -> Result<T, IpcError>
 where
@@ -58,6 +68,12 @@ pub fn get_supported_keycodes() -> Vec<KeycodeInfo> {
 #[tauri::command]
 pub fn get_dynamic_effects() -> Vec<DynamicEffectPreset> {
     dynamic_effect_presets().to_vec()
+}
+
+/// Returns built-in clean-room game key presets.
+#[tauri::command]
+pub fn get_game_presets() -> Vec<GamePresetInfo> {
+    game_presets().to_vec()
 }
 
 /// Connects to a Rainy 75 RT interface (optionally by explicit path) and reads basic device info.
@@ -273,6 +289,161 @@ pub async fn restore_config_backup(
     run_blocking(move || {
         with_connected_session(&session_lock, |active| {
             active.client.restore_backup(&backup, scope, save)
+        })
+    })
+    .await
+}
+
+/// Applies Hall-effect performance updates in RAM with readback verification.
+#[tauri::command]
+pub async fn update_performance(
+    state: State<'_, AppState>,
+    update: PerformanceUpdate,
+) -> Result<PerformanceConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.apply_performance_update(&update)
+        })
+    })
+    .await
+}
+
+/// Sets a single key's SOCD override keycode in RAM with readback verification.
+#[tauri::command]
+pub async fn set_socd_override(
+    state: State<'_, AppState>,
+    key_index: u8,
+    keycode: i16,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.set_socd_override(key_index, keycode)
+        })
+    })
+    .await
+}
+
+/// Clears one key's SOCD override in RAM with readback verification.
+#[tauri::command]
+pub async fn clear_socd_override(
+    state: State<'_, AppState>,
+    key_index: u8,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.clear_socd_override(key_index)
+        })
+    })
+    .await
+}
+
+/// Applies Rainy 75 RT opposing-key SOCD quick setup (`A-D` or `W-S`) in RAM.
+#[tauri::command]
+pub async fn apply_socd_quick_setup(
+    state: State<'_, AppState>,
+    pair: SocdQuickPair,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.apply_socd_quick_setup(pair)
+        })
+    })
+    .await
+}
+
+/// Clears all 81 SOCD overrides in RAM with readback verification.
+#[tauri::command]
+pub async fn clear_all_socd_overrides(
+    state: State<'_, AppState>,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.clear_all_socd_overrides()
+        })
+    })
+    .await
+}
+
+/// Reads one key's bind mode and 48-byte Combo/DKS slot from the keyboard.
+#[tauri::command]
+pub async fn read_advanced_key_slot(
+    state: State<'_, AppState>,
+    key_index: u8,
+) -> Result<AdvancedKeySlot, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.read_advanced_key_slot(key_index)
+        })
+    })
+    .await
+}
+
+/// Configures a Combo (mode 1) binding on one key in RAM with readback verification.
+#[tauri::command]
+pub async fn set_combo_key(
+    state: State<'_, AppState>,
+    key_index: u8,
+    config: ComboKeyConfig,
+) -> Result<AdvancedKeyMutationResult, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let (keymap, slot) = active.client.set_combo_key(key_index, &config)?;
+            Ok(AdvancedKeyMutationResult { keymap, slot })
+        })
+    })
+    .await
+}
+
+/// Configures a DKS (mode 2) 48-byte slot on one key in RAM with readback verification.
+#[tauri::command]
+pub async fn set_dks_key(
+    state: State<'_, AppState>,
+    key_index: u8,
+    config: DksKeyConfig,
+) -> Result<AdvancedKeyMutationResult, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let (keymap, slot) = active.client.set_dks_key(key_index, &config)?;
+            Ok(AdvancedKeyMutationResult { keymap, slot })
+        })
+    })
+    .await
+}
+
+/// Resets one key's Combo/DKS bind mode back to Normal (`0`) in RAM.
+#[tauri::command]
+pub async fn clear_advanced_key(
+    state: State<'_, AppState>,
+    key_index: u8,
+) -> Result<KeymapConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.clear_advanced_key(key_index)
+        })
+    })
+    .await
+}
+
+/// Applies one clean-room starter game preset across performance and SOCD regions in RAM.
+#[tauri::command]
+pub async fn apply_game_preset(
+    state: State<'_, AppState>,
+    preset_id: String,
+    enable_socd_ad: bool,
+) -> Result<DeviceSnapshot, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.apply_game_preset(&preset_id, enable_socd_ad)
         })
     })
     .await

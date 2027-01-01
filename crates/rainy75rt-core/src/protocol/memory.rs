@@ -1,11 +1,20 @@
 use crate::error::Error;
-use crate::keycodes::keycode_label;
+use crate::keycodes::{is_supported_keycode, keycode_label};
 use crate::model::{
-    BindMode, CalibrationConfig, DynamicEffect, DynamicEffectPreset, FirmwareVersion, KeyEntry,
+    AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DksAction, DksKeyConfig,
+    DksTriggerMode, DynamicEffect, DynamicEffectPreset, FirmwareVersion, GamePresetInfo, KeyEntry,
     KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig, PerformanceConfig,
     ProfileSlot, ProfileState, RgbColor, SwitchType,
 };
-use crate::protocol::{BRIGHTNESS_MAX, KEY_COUNT, LATEST_KNOWN_FIRMWARE, LED_COUNT, PROFILE_COUNT};
+use crate::protocol::{
+    ADVANCED_ACTION_COUNT, BRIGHTNESS_MAX, DKS_BAND_COUNT, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
+    DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TIME_TICK_MULTIPLIER, DKS_TOP_MAX_UM,
+    DKS_TOP_MIN_UM, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE,
+    LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM,
+    NORMAL_TRAVEL_MIN_UM, PROFILE_COUNT, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM,
+    RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, SOCD_INDEX_A,
+    SOCD_INDEX_D,
+};
 
 /// Descriptor for a confirmed memory region on Rainy 75 RT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +349,460 @@ pub fn key_slot_address(layer: KeyLayer, key_index: u8) -> Result<u32, Error> {
         KeyLayer::Fn => REGION_KEY_MAP_FN.address,
     };
     Ok(base + (idx as u32) * 2)
+}
+
+/// Resolves the 2-byte SOCD override address (`key_map_cover`) for one key index.
+pub fn socd_slot_address(key_index: u8) -> Result<u32, Error> {
+    let idx = usize::from(key_index);
+    if idx >= KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "key index {key_index} out of range 0..{KEY_COUNT}"
+        )));
+    }
+    Ok(REGION_KEY_MAP_COVER.address + (idx as u32) * 2)
+}
+
+/// Resolves the 1-byte `key_bind_mode` address for one key index.
+pub fn bind_mode_address(key_index: u8) -> Result<u32, Error> {
+    let idx = usize::from(key_index);
+    if idx >= KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "key index {key_index} out of range 0..{KEY_COUNT}"
+        )));
+    }
+    Ok(REGION_KEY_BIND_MODE.address + idx as u32)
+}
+
+/// Resolves the 48-byte `bind_key_setting` slot base address for one key index.
+pub fn bind_setting_address(key_index: u8) -> Result<u32, Error> {
+    let idx = usize::from(key_index);
+    if idx >= KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "key index {key_index} out of range 0..{KEY_COUNT}"
+        )));
+    }
+    Ok(BIND_KEY_SETTING_BASE + (idx as u32) * u32::from(BIND_KEY_SETTING_SLOT_LEN))
+}
+
+/// Encoded byte buffers for all 8 Hall-effect performance regions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerformanceRawRegions {
+    pub property: [u8; KEY_COUNT],
+    pub normal_press: [u8; KEY_COUNT * 2],
+    pub normal_return: [u8; KEY_COUNT * 2],
+    pub rt_press: [u8; KEY_COUNT * 2],
+    pub rt_return: [u8; KEY_COUNT * 2],
+    pub top_dead: [u8; KEY_COUNT * 2],
+    pub bottom_dead: [u8; KEY_COUNT * 2],
+    pub rt_pro_press: [u8; KEY_COUNT * 2],
+}
+
+/// Validates Normal press/release ordering for one key index.
+pub fn validate_normal_ordering(
+    key_index: usize,
+    press_um: u16,
+    return_um: u16,
+    allow_equal_normal: bool,
+) -> Result<(), Error> {
+    if !(NORMAL_TRAVEL_MIN_UM..=NORMAL_TRAVEL_MAX_UM).contains(&press_um) {
+        return Err(Error::InvalidParameter(format!(
+            "key {key_index} normal press {press_um} um out of range {NORMAL_TRAVEL_MIN_UM}..={NORMAL_TRAVEL_MAX_UM}"
+        )));
+    }
+    if !(NORMAL_TRAVEL_MIN_UM..=NORMAL_TRAVEL_MAX_UM).contains(&return_um) {
+        return Err(Error::InvalidParameter(format!(
+            "key {key_index} normal release {return_um} um out of range {NORMAL_TRAVEL_MIN_UM}..={NORMAL_TRAVEL_MAX_UM}"
+        )));
+    }
+    if return_um > press_um {
+        return Err(Error::InvalidParameter(format!(
+            "key {key_index} normal release ({return_um} um) cannot exceed actuation ({press_um} um)"
+        )));
+    }
+    if !allow_equal_normal
+        && press_um >= NORMAL_FORCE_EQUAL_THRESHOLD_UM
+        && press_um - return_um < NORMAL_MIN_GAP_UM
+    {
+        return Err(Error::InvalidParameter(format!(
+            "key {key_index} normal release ({return_um} um) must be at least {NORMAL_MIN_GAP_UM} um below actuation ({press_um} um) unless equal mode is enabled"
+        )));
+    }
+    Ok(())
+}
+
+/// Validates all 81 keys' hard Hall-effect bounds and encodes the 8 wire buffers.
+pub fn encode_performance_regions(
+    perf: &PerformanceConfig,
+) -> Result<PerformanceRawRegions, Error> {
+    if perf.modes.len() != KEY_COUNT
+        || perf.normal_press_um.len() != KEY_COUNT
+        || perf.normal_return_um.len() != KEY_COUNT
+        || perf.rt_press_um.len() != KEY_COUNT
+        || perf.rt_return_um.len() != KEY_COUNT
+        || perf.top_dead_zone_um.len() != KEY_COUNT
+        || perf.bottom_dead_zone_um.len() != KEY_COUNT
+        || perf.rt_pro_initial_press_um.len() != KEY_COUNT
+    {
+        return Err(Error::InvalidParameter(format!(
+            "performance config must have {KEY_COUNT} entries per array"
+        )));
+    }
+
+    let mut property = [0u8; KEY_COUNT];
+    let mut normal_press = [0u8; KEY_COUNT * 2];
+    let mut normal_return = [0u8; KEY_COUNT * 2];
+    let mut rt_press = [0u8; KEY_COUNT * 2];
+    let mut rt_return = [0u8; KEY_COUNT * 2];
+    let mut top_dead = [0u8; KEY_COUNT * 2];
+    let mut bottom_dead = [0u8; KEY_COUNT * 2];
+    let mut rt_pro_press = [0u8; KEY_COUNT * 2];
+
+    for idx in 0..KEY_COUNT {
+        let mode_raw = perf.modes[idx].to_raw().ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "cannot write unknown key mode {:?} at index {idx}",
+                perf.modes[idx]
+            ))
+        })?;
+        validate_normal_ordering(
+            idx,
+            perf.normal_press_um[idx],
+            perf.normal_return_um[idx],
+            true,
+        )?;
+        let rtp = perf.rt_press_um[idx];
+        let rtr = perf.rt_return_um[idx];
+        let top = perf.top_dead_zone_um[idx];
+        let bot = perf.bottom_dead_zone_um[idx];
+        let pro = perf.rt_pro_initial_press_um[idx];
+
+        if !(RT_SENSITIVITY_MIN_UM..=RT_SENSITIVITY_MAX_UM).contains(&rtp) {
+            return Err(Error::InvalidParameter(format!(
+                "key {idx} RT trigger {rtp} um out of range {RT_SENSITIVITY_MIN_UM}..={RT_SENSITIVITY_MAX_UM}"
+            )));
+        }
+        if !(RT_SENSITIVITY_MIN_UM..=RT_SENSITIVITY_MAX_UM).contains(&rtr) {
+            return Err(Error::InvalidParameter(format!(
+                "key {idx} RT release {rtr} um out of range {RT_SENSITIVITY_MIN_UM}..={RT_SENSITIVITY_MAX_UM}"
+            )));
+        }
+        if top > RT_DEAD_ZONE_MAX_UM {
+            return Err(Error::InvalidParameter(format!(
+                "key {idx} top dead zone {top} um exceeds {RT_DEAD_ZONE_MAX_UM}"
+            )));
+        }
+        if bot > RT_DEAD_ZONE_MAX_UM {
+            return Err(Error::InvalidParameter(format!(
+                "key {idx} bottom dead zone {bot} um exceeds {RT_DEAD_ZONE_MAX_UM}"
+            )));
+        }
+        if !(RT_PRO_INITIAL_MIN_UM..=RT_PRO_INITIAL_MAX_UM).contains(&pro) {
+            return Err(Error::InvalidParameter(format!(
+                "key {idx} RT-Pro initial trigger {pro} um out of range {RT_PRO_INITIAL_MIN_UM}..={RT_PRO_INITIAL_MAX_UM}"
+            )));
+        }
+
+        property[idx] = mode_raw;
+        let off = idx * 2;
+        normal_press[off..off + 2].copy_from_slice(&perf.normal_press_um[idx].to_le_bytes());
+        normal_return[off..off + 2].copy_from_slice(&perf.normal_return_um[idx].to_le_bytes());
+        rt_press[off..off + 2].copy_from_slice(&rtp.to_le_bytes());
+        rt_return[off..off + 2].copy_from_slice(&rtr.to_le_bytes());
+        top_dead[off..off + 2].copy_from_slice(&top.to_le_bytes());
+        bottom_dead[off..off + 2].copy_from_slice(&bot.to_le_bytes());
+        rt_pro_press[off..off + 2].copy_from_slice(&pro.to_le_bytes());
+    }
+
+    Ok(PerformanceRawRegions {
+        property,
+        normal_press,
+        normal_return,
+        rt_press,
+        rt_return,
+        top_dead,
+        bottom_dead,
+        rt_pro_press,
+    })
+}
+
+/// Validates a Combo key binding and encodes its 8-byte keycode block and cover flag.
+pub fn encode_combo_slot_parts(config: &ComboKeyConfig) -> Result<([u8; 8], u8), Error> {
+    let mut has_action = false;
+    let mut keycode_bytes = [0u8; ADVANCED_ACTION_COUNT * 2];
+    for (slot, &code) in config.keycodes.iter().enumerate() {
+        if code != KEYCODE_EMPTY {
+            if !is_supported_keycode(code) {
+                return Err(Error::InvalidParameter(format!(
+                    "combo keycode {code} at slot {slot} is not in the Rainy 75 RT catalog"
+                )));
+            }
+            has_action = true;
+        }
+        keycode_bytes[slot * 2..slot * 2 + 2].copy_from_slice(&code.to_le_bytes());
+    }
+    if !has_action {
+        return Err(Error::InvalidParameter(
+            "combo binding requires at least one non-empty keycode".to_owned(),
+        ));
+    }
+    let cover = u8::from(!config.trigger_original);
+    Ok((keycode_bytes, cover))
+}
+
+/// Validates a DKS binding and encodes the full 48-byte `bind_key_setting` slot.
+pub fn encode_dks_slot(config: &DksKeyConfig) -> Result<[u8; 48], Error> {
+    if !(DKS_TOP_MIN_UM..=DKS_TOP_MAX_UM).contains(&config.top_travel_um) {
+        return Err(Error::InvalidParameter(format!(
+            "DKS top travel {} um out of range {DKS_TOP_MIN_UM}..={DKS_TOP_MAX_UM}",
+            config.top_travel_um
+        )));
+    }
+    let min_bottom = config.top_travel_um.saturating_add(NORMAL_MIN_GAP_UM);
+    if config.bottom_travel_um < min_bottom || config.bottom_travel_um > DKS_BOTTOM_MAX_UM {
+        return Err(Error::InvalidParameter(format!(
+            "DKS bottom travel {} um out of range {min_bottom}..={DKS_BOTTOM_MAX_UM}",
+            config.bottom_travel_um
+        )));
+    }
+    if !(DKS_SINGLE_TIME_MIN..=DKS_SINGLE_TIME_MAX).contains(&config.single_press_time) {
+        return Err(Error::InvalidParameter(format!(
+            "DKS single press time {} out of range {DKS_SINGLE_TIME_MIN}..={DKS_SINGLE_TIME_MAX}",
+            config.single_press_time
+        )));
+    }
+    if config.delay_time > DKS_DELAY_TIME_MAX {
+        return Err(Error::InvalidParameter(format!(
+            "DKS delay time {} exceeds {DKS_DELAY_TIME_MAX}",
+            config.delay_time
+        )));
+    }
+    if config.random_delay_time > DKS_DELAY_TIME_MAX {
+        return Err(Error::InvalidParameter(format!(
+            "DKS random delay time {} exceeds {DKS_DELAY_TIME_MAX}",
+            config.random_delay_time
+        )));
+    }
+
+    let mut has_action = false;
+    let mut has_trigger = false;
+    let mut slot = [0xFFu8; 48];
+
+    for (action_idx, action) in config.actions.iter().enumerate() {
+        if action.keycode != KEYCODE_EMPTY {
+            if !is_supported_keycode(action.keycode) {
+                return Err(Error::InvalidParameter(format!(
+                    "DKS keycode {} at action {action_idx} is not in the Rainy 75 RT catalog",
+                    action.keycode
+                )));
+            }
+            has_action = true;
+        }
+        for (band_idx, band) in action.bands.iter().enumerate() {
+            let raw = band.to_raw();
+            if raw != 0 {
+                has_trigger = true;
+            }
+            slot[action_idx * DKS_BAND_COUNT + band_idx] = raw;
+        }
+        let code_off = 16 + action_idx * 2;
+        slot[code_off..code_off + 2].copy_from_slice(&action.keycode.to_le_bytes());
+    }
+
+    if !has_action {
+        return Err(Error::InvalidParameter(
+            "DKS binding requires at least one non-empty action keycode".to_owned(),
+        ));
+    }
+    if !has_trigger {
+        return Err(Error::InvalidParameter(
+            "DKS binding requires at least one active trigger band".to_owned(),
+        ));
+    }
+
+    slot[24..26].copy_from_slice(&config.top_travel_um.to_le_bytes());
+    slot[26..28].copy_from_slice(&config.bottom_travel_um.to_le_bytes());
+    slot[28..30]
+        .copy_from_slice(&(config.single_press_time * DKS_TIME_TICK_MULTIPLIER).to_le_bytes());
+    slot[30..32].copy_from_slice(&(config.delay_time * DKS_TIME_TICK_MULTIPLIER).to_le_bytes());
+    slot[32..34]
+        .copy_from_slice(&(config.random_delay_time * DKS_TIME_TICK_MULTIPLIER).to_le_bytes());
+    slot[47] = u8::from(!config.trigger_original);
+
+    Ok(slot)
+}
+
+/// Decodes one 48-byte `bind_key_setting` slot into typed Combo and DKS fields.
+pub fn decode_advanced_key_slot(
+    key_index: u8,
+    bind_mode: BindMode,
+    bytes: &[u8],
+) -> Result<AdvancedKeySlot, Error> {
+    require_len(
+        "bind_key_setting",
+        bytes,
+        usize::from(BIND_KEY_SETTING_SLOT_LEN),
+    )?;
+
+    let mut combo_keycodes = [KEYCODE_EMPTY; ADVANCED_ACTION_COUNT];
+    let mut combo_labels = std::array::from_fn(|_| keycode_label(KEYCODE_EMPTY));
+    let mut dks_actions = std::array::from_fn(|_| DksAction {
+        keycode: KEYCODE_EMPTY,
+        label: keycode_label(KEYCODE_EMPTY),
+        bands: [DksTriggerMode::Off; DKS_BAND_COUNT],
+    });
+
+    for action_idx in 0..ADVANCED_ACTION_COUNT {
+        let off = 16 + action_idx * 2;
+        let code = i16::from_le_bytes([bytes[off], bytes[off + 1]]);
+        let label = keycode_label(code);
+        let bands = std::array::from_fn(|band_idx| {
+            DksTriggerMode::from_raw(bytes[action_idx * DKS_BAND_COUNT + band_idx])
+                .unwrap_or(DksTriggerMode::Off)
+        });
+        combo_keycodes[action_idx] = code;
+        combo_labels[action_idx] = label.clone();
+        dks_actions[action_idx] = DksAction {
+            keycode: code,
+            label,
+            bands,
+        };
+    }
+
+    let top_travel_um = u16::from_le_bytes([bytes[24], bytes[25]]);
+    let bottom_travel_um = u16::from_le_bytes([bytes[26], bytes[27]]);
+    let single_press_time = u16::from_le_bytes([bytes[28], bytes[29]]) / DKS_TIME_TICK_MULTIPLIER;
+    let delay_time = u16::from_le_bytes([bytes[30], bytes[31]]) / DKS_TIME_TICK_MULTIPLIER;
+    let random_delay_time = u16::from_le_bytes([bytes[32], bytes[33]]) / DKS_TIME_TICK_MULTIPLIER;
+    let trigger_original = bytes[47] == 0;
+
+    Ok(AdvancedKeySlot {
+        key_index,
+        bind_mode,
+        trigger_original,
+        combo_keycodes,
+        combo_labels,
+        dks_actions,
+        top_travel_um,
+        bottom_travel_um,
+        single_press_time,
+        delay_time,
+        random_delay_time,
+    })
+}
+
+/// Clean-room open-source game key presets (independent of vendor preset arrays).
+pub const GAME_PRESETS: &[GamePresetInfo] = &[
+    GamePresetInfo {
+        id: "factory_balanced",
+        name: "Factory Balanced",
+        description: "All 81 keys in Normal mode (1.60 mm actuation, 0.80 mm release), SOCD cleared.",
+        supports_socd_ad: false,
+    },
+    GamePresetInfo {
+        id: "fps_movement_rt",
+        name: "FPS Movement (RT-Pro)",
+        description: "WASD, Shift, Ctrl, and Space in RT-Pro (0.80 mm initial, 0.15 mm RT); remaining keys Normal.",
+        supports_socd_ad: true,
+    },
+    GamePresetInfo {
+        id: "fps_ultra_rt",
+        name: "FPS High Sensitivity (RT)",
+        description: "WASD in RT (0.10 mm RT trigger/release, 0.10 mm dead zones); modifiers in RT-Pro.",
+        supports_socd_ad: true,
+    },
+    GamePresetInfo {
+        id: "moba_ability",
+        name: "MOBA Abilities (RT-Pro)",
+        description: "Q/W/E/R/D/F and 1-6 in RT-Pro (1.00 mm initial, 0.20 mm RT); remaining keys Normal.",
+        supports_socd_ad: false,
+    },
+];
+
+/// Returns all built-in clean-room game key presets.
+pub fn game_presets() -> &'static [GamePresetInfo] {
+    GAME_PRESETS
+}
+
+/// Generates full 81-key performance settings and SOCD overlay codes for a clean-room preset.
+pub fn build_game_preset(
+    preset_id: &str,
+    enable_socd_ad: bool,
+) -> Result<(PerformanceConfig, Vec<i16>), Error> {
+    let mut perf = PerformanceConfig {
+        modes: vec![KeyMode::Normal; KEY_COUNT],
+        normal_press_um: vec![1600; KEY_COUNT],
+        normal_return_um: vec![800; KEY_COUNT],
+        rt_press_um: vec![50; KEY_COUNT],
+        rt_return_um: vec![30; KEY_COUNT],
+        top_dead_zone_um: vec![1000; KEY_COUNT],
+        bottom_dead_zone_um: vec![0; KEY_COUNT],
+        rt_pro_initial_press_um: vec![1000; KEY_COUNT],
+    };
+    let mut socd = vec![KEYCODE_EMPTY; KEY_COUNT];
+
+    const WASD: [usize; 4] = [32, 46, 47, 48];
+    const FPS_MODS: [usize; 3] = [59, 72, 75]; // LShift, LCtrl, Space
+    const MOBA_KEYS: [usize; 12] = [16, 17, 18, 19, 20, 21, 31, 32, 33, 34, 48, 49]; // 1-6, QWER, D, F
+
+    match preset_id {
+        "factory_balanced" => {}
+        "fps_movement_rt" => {
+            for &idx in WASD.iter().chain(FPS_MODS.iter()) {
+                perf.modes[idx] = KeyMode::RapidTriggerPro;
+                perf.rt_pro_initial_press_um[idx] = 800;
+                perf.rt_press_um[idx] = 150;
+                perf.rt_return_um[idx] = 150;
+                perf.top_dead_zone_um[idx] = 100;
+                perf.bottom_dead_zone_um[idx] = 100;
+            }
+            if enable_socd_ad {
+                socd[usize::from(SOCD_INDEX_A)] = KEYCODE_D;
+                socd[usize::from(SOCD_INDEX_D)] = KEYCODE_A;
+            }
+        }
+        "fps_ultra_rt" => {
+            for idx in 0..KEY_COUNT {
+                perf.normal_press_um[idx] = 1400;
+                perf.normal_return_um[idx] = 700;
+            }
+            for &idx in &WASD {
+                perf.modes[idx] = KeyMode::RapidTrigger;
+                perf.rt_press_um[idx] = 100;
+                perf.rt_return_um[idx] = 100;
+                perf.top_dead_zone_um[idx] = 100;
+                perf.bottom_dead_zone_um[idx] = 100;
+            }
+            for &idx in &FPS_MODS {
+                perf.modes[idx] = KeyMode::RapidTriggerPro;
+                perf.rt_pro_initial_press_um[idx] = 600;
+                perf.rt_press_um[idx] = 150;
+                perf.rt_return_um[idx] = 150;
+                perf.top_dead_zone_um[idx] = 100;
+                perf.bottom_dead_zone_um[idx] = 100;
+            }
+            if enable_socd_ad {
+                socd[usize::from(SOCD_INDEX_A)] = KEYCODE_D;
+                socd[usize::from(SOCD_INDEX_D)] = KEYCODE_A;
+            }
+        }
+        "moba_ability" => {
+            for &idx in &MOBA_KEYS {
+                perf.modes[idx] = KeyMode::RapidTriggerPro;
+                perf.rt_pro_initial_press_um[idx] = 1000;
+                perf.rt_press_um[idx] = 200;
+                perf.rt_return_um[idx] = 200;
+                perf.top_dead_zone_um[idx] = 100;
+                perf.bottom_dead_zone_um[idx] = 100;
+            }
+        }
+        _ => {
+            return Err(Error::InvalidParameter(format!(
+                "unknown game preset '{preset_id}'"
+            )));
+        }
+    }
+
+    Ok((perf, socd))
 }
 
 /// Encodes 81 logical per-key LED configs into the 255-byte RGB and 85-byte mode buffers.

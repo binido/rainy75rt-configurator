@@ -1,13 +1,17 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::backup::{BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup};
+use crate::backup::{
+    AdvancedBackupRegions, BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup,
+    PerformanceBackupRegions,
+};
 use crate::client::{ClientConfig, Rainy75RtClient};
 use crate::error::{Error, TransportError};
 use crate::keycodes::{is_supported_keycode, supported_keycodes};
 use crate::model::{
-    BindMode, DynamicEffect, KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, RgbColor,
-    SwitchType,
+    BindMode, ComboKeyConfig, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
+    KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, PerformanceConfig, PerformanceUpdate,
+    RgbColor, SocdQuickPair, SwitchType,
 };
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
@@ -22,14 +26,17 @@ use crate::protocol::memory::{
     REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN, REGION_KEY_PRESS, REGION_KEY_PRESS_PRO,
     REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB, REGION_KEY_RGB_MODE,
     REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT, REGION_TOP_VALUE,
-    decode_calibration_config, decode_firmware_version, decode_keymap_config,
-    decode_lighting_config, decode_performance_config, decode_profile_state, decode_switch_bodies,
-    encode_per_key_lighting, key_slot_address, primary_led_for_key,
+    build_game_preset, decode_advanced_key_slot, decode_calibration_config,
+    decode_firmware_version, decode_keymap_config, decode_lighting_config,
+    decode_performance_config, decode_profile_state, decode_switch_bodies, encode_combo_slot_parts,
+    encode_dks_slot, encode_per_key_lighting, encode_performance_regions, game_presets,
+    key_slot_address, primary_led_for_key, socd_slot_address, validate_normal_ordering,
 };
 use crate::protocol::{
-    FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_EMPTY, LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ,
-    OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, TELEMETRY_1001_LEN,
-    VENDOR_ID,
+    FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
+    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ, OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE,
+    PRODUCT_ID, REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W,
+    TELEMETRY_1001_LEN, VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -667,10 +674,10 @@ fn write_verification_fails_on_readback_mismatch() {
     ));
 }
 
-/// Backup validation rejects wrong schema versions, wrong product IDs, and malformed region sizes.
+/// Backup validation accepts schema v1 and v2 and rejects wrong PIDs, missing sections, and bad sizes.
 #[test]
 fn backup_validation_rejects_incompatible_files() {
-    let valid = ConfigBackup {
+    let valid_v2 = ConfigBackup {
         schema_version: BACKUP_SCHEMA_VERSION,
         vendor_id: VENDOR_ID,
         product_id: PRODUCT_ID,
@@ -686,32 +693,85 @@ fn backup_validation_rejects_incompatible_files() {
             key_rgb_public: vec![0; 9],
             key_dynamic: vec![0; 5],
             tactile_light: vec![0; 1],
+            performance: Some(PerformanceBackupRegions {
+                key_property: vec![0; KEY_COUNT],
+                key_normal_press: vec![0; KEY_COUNT * 2],
+                key_normal_return: vec![0; KEY_COUNT * 2],
+                key_press: vec![0; KEY_COUNT * 2],
+                key_return: vec![0; KEY_COUNT * 2],
+                key_top_dead: vec![0; KEY_COUNT * 2],
+                key_bottom_dead: vec![0; KEY_COUNT * 2],
+                key_press_pro: vec![0; KEY_COUNT * 2],
+            }),
+            advanced: Some(AdvancedBackupRegions {
+                key_map_cover: vec![0; KEY_COUNT * 2],
+                key_bind_mode: vec![0; KEY_COUNT],
+                bind_slots: vec![],
+            }),
         },
     };
-    valid.validate().unwrap();
+    valid_v2.validate().unwrap();
 
-    let mut wrong_pid = valid.clone();
+    // Schema v1 backups remain valid without performance/advanced regions.
+    let mut valid_v1 = valid_v2.clone();
+    valid_v1.schema_version = 1;
+    valid_v1.regions.performance = None;
+    valid_v1.regions.advanced = None;
+    valid_v1.validate().unwrap();
+    assert_eq!(
+        BackupRestoreScope::for_backup(&valid_v1),
+        BackupRestoreScope {
+            keymap: true,
+            lighting: true,
+            performance: false,
+            advanced: false,
+        }
+    );
+
+    let mut wrong_pid = valid_v2.clone();
     wrong_pid.product_id = 0x5055;
     assert!(matches!(
         wrong_pid.validate(),
         Err(Error::InvalidParameter(_))
     ));
 
-    let mut wrong_len = valid.clone();
+    let mut wrong_len = valid_v2.clone();
     wrong_len.regions.key_dynamic.pop();
     assert!(matches!(
         wrong_len.validate(),
         Err(Error::InvalidParameter(_))
     ));
 
-    // Restoring with empty scope fails before any HID I/O.
+    let mut missing_perf_v2 = valid_v2.clone();
+    missing_perf_v2.regions.performance = None;
+    assert!(matches!(
+        missing_perf_v2.validate(),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    // Restoring with empty scope or requesting absent v1 sections fails before any HID I/O.
     let mut client = Rainy75RtClient::new(MockTransport::new(vec![]), fast_config());
     assert!(matches!(
         client.restore_backup(
-            &valid,
+            &valid_v2,
             BackupRestoreScope {
                 keymap: false,
                 lighting: false,
+                performance: false,
+                advanced: false,
+            },
+            false,
+        ),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        client.restore_backup(
+            &valid_v1,
+            BackupRestoreScope {
+                keymap: false,
+                lighting: false,
+                performance: true,
+                advanced: false,
             },
             false,
         ),
@@ -892,4 +952,344 @@ fn client_reads_full_snapshot_across_all_confirmed_regions() {
     assert_eq!(snapshot.switches.len(), KEY_COUNT);
     assert_eq!(snapshot.lighting.per_key.len(), KEY_COUNT);
     assert!(snapshot.calibration.auto_calibration_enabled);
+}
+
+/// Hall-effect validators enforce Normal ordering, equal-point thresholds, and hard travel bounds.
+#[test]
+fn performance_validation_enforces_normal_ordering_and_bounds() {
+    validate_normal_ordering(0, 1600, 800, false).unwrap();
+    // Gap < 0.10 mm is rejected unless allow_equal_normal is enabled.
+    assert!(matches!(
+        validate_normal_ordering(0, 1600, 1550, false),
+        Err(Error::InvalidParameter(_))
+    ));
+    validate_normal_ordering(0, 1600, 1600, true).unwrap();
+    // Below 0.15 mm press, equal release is allowed automatically.
+    validate_normal_ordering(0, 120, 120, false).unwrap();
+    // Release above actuation is always rejected.
+    assert!(matches!(
+        validate_normal_ordering(0, 800, 900, true),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let mut perf = PerformanceConfig {
+        modes: vec![KeyMode::Normal; KEY_COUNT],
+        normal_press_um: vec![1600; KEY_COUNT],
+        normal_return_um: vec![800; KEY_COUNT],
+        rt_press_um: vec![50; KEY_COUNT],
+        rt_return_um: vec![30; KEY_COUNT],
+        top_dead_zone_um: vec![1000; KEY_COUNT],
+        bottom_dead_zone_um: vec![0; KEY_COUNT],
+        rt_pro_initial_press_um: vec![1000; KEY_COUNT],
+    };
+    encode_performance_regions(&perf).unwrap();
+
+    perf.rt_press_um[32] = 5; // below 10 um minimum
+    assert!(matches!(
+        encode_performance_regions(&perf),
+        Err(Error::InvalidParameter(_))
+    ));
+}
+
+/// Performance mode-only update writes key_property only, while distance edits verify all 8 regions.
+#[test]
+fn performance_update_writes_mode_only_or_all_eight_regions_with_readback() {
+    let u16_fill =
+        |val: u16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+    let mut updated_prop = vec![0u8; KEY_COUNT];
+    updated_prop[32] = 1; // W -> RapidTrigger
+
+    let read_all_8 = |prop: &[u8], rt_p: &[u8]| -> Vec<ReadOutcome> {
+        vec![
+            Ok(Some(build_read_response(REGION_KEY_PROPERTY.address, prop))),
+            Ok(Some(build_read_response(
+                REGION_KEY_NORMAL_PRESS.address,
+                &u16_fill(1600),
+            ))),
+            Ok(Some(build_read_response(
+                REGION_KEY_NORMAL_RETURN.address,
+                &u16_fill(800),
+            ))),
+            Ok(Some(build_read_response(REGION_KEY_PRESS.address, rt_p))),
+            Ok(Some(build_read_response(
+                REGION_KEY_RETURN.address,
+                &u16_fill(30),
+            ))),
+            Ok(Some(build_read_response(
+                REGION_KEY_TOP_DEAD.address,
+                &u16_fill(1000),
+            ))),
+            Ok(Some(build_read_response(
+                REGION_KEY_BOTTOM_DEAD.address,
+                &u16_fill(0),
+            ))),
+            Ok(Some(build_read_response(
+                REGION_KEY_PRESS_PRO.address,
+                &u16_fill(1000),
+            ))),
+        ]
+    };
+
+    // Mode-only update reads 8 regions, writes + verifies only key_property, then reads 8 regions.
+    let mut mode_responses = read_all_8(&[0u8; KEY_COUNT], &u16_fill(50));
+    mode_responses.push(Ok(Some(build_short_ack(OPCODE_WRITE))));
+    mode_responses.push(Ok(Some(build_read_response(
+        REGION_KEY_PROPERTY.address,
+        &updated_prop,
+    ))));
+    mode_responses.extend(read_all_8(&updated_prop, &u16_fill(50)));
+
+    let mut client = Rainy75RtClient::new(MockTransport::new(mode_responses), fast_config());
+    let result = client
+        .apply_performance_update(&PerformanceUpdate {
+            key_indices: vec![32],
+            mode: Some(KeyMode::RapidTrigger),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(result.modes[32], KeyMode::RapidTrigger);
+
+    // Distance update writes and verifies all 8 regions in confirmed order.
+    let mut updated_rt_press = u16_fill(50);
+    updated_rt_press[32 * 2..32 * 2 + 2].copy_from_slice(&150u16.to_le_bytes());
+
+    let mut full_responses = read_all_8(&updated_prop, &u16_fill(50));
+    let expected_writes: &[(&[u8], u32)] = &[
+        (&updated_prop, REGION_KEY_PROPERTY.address),
+        (&u16_fill(1600), REGION_KEY_NORMAL_PRESS.address),
+        (&u16_fill(800), REGION_KEY_NORMAL_RETURN.address),
+        (&updated_rt_press, REGION_KEY_PRESS.address),
+        (&u16_fill(30), REGION_KEY_RETURN.address),
+        (&u16_fill(1000), REGION_KEY_TOP_DEAD.address),
+        (&u16_fill(0), REGION_KEY_BOTTOM_DEAD.address),
+        (&u16_fill(1000), REGION_KEY_PRESS_PRO.address),
+    ];
+    for &(payload, addr) in expected_writes {
+        full_responses.push(Ok(Some(build_short_ack(OPCODE_WRITE))));
+        full_responses.push(Ok(Some(build_read_response(addr, payload))));
+    }
+    full_responses.extend(read_all_8(&updated_prop, &updated_rt_press));
+
+    let mut client = Rainy75RtClient::new(MockTransport::new(full_responses), fast_config());
+    let result = client
+        .apply_performance_update(&PerformanceUpdate {
+            key_indices: vec![32],
+            rt_press_um: Some(150),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(result.rt_press_um[32], 150);
+}
+
+/// SOCD quick setup writes opposing keycodes (D on A, A on D, S on W, W on S) with readback.
+#[test]
+fn socd_quick_setup_writes_opposing_keys_for_ad_and_ws() {
+    let i16_fill =
+        |val: i16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+
+    let mut socd_ws = i16_fill(KEYCODE_EMPTY);
+    socd_ws[usize::from(SOCD_INDEX_W) * 2..usize::from(SOCD_INDEX_W) * 2 + 2]
+        .copy_from_slice(&KEYCODE_S.to_le_bytes());
+    socd_ws[usize::from(SOCD_INDEX_S) * 2..usize::from(SOCD_INDEX_S) * 2 + 2]
+        .copy_from_slice(&KEYCODE_W.to_le_bytes());
+
+    let mut socd_ad = i16_fill(KEYCODE_EMPTY);
+    socd_ad[usize::from(SOCD_INDEX_A) * 2..usize::from(SOCD_INDEX_A) * 2 + 2]
+        .copy_from_slice(&KEYCODE_D.to_le_bytes());
+    socd_ad[usize::from(SOCD_INDEX_D) * 2..usize::from(SOCD_INDEX_D) * 2 + 2]
+        .copy_from_slice(&KEYCODE_A.to_le_bytes());
+
+    let responses = vec![
+        // A-D quick setup
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            socd_slot_address(SOCD_INDEX_A).unwrap(),
+            &KEYCODE_D.to_le_bytes(),
+        ))),
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            socd_slot_address(SOCD_INDEX_D).unwrap(),
+            &KEYCODE_A.to_le_bytes(),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP.address,
+            &i16_fill(41),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_FN.address,
+            &i16_fill(KEYCODE_EMPTY),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_COVER.address,
+            &socd_ad,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BIND_MODE.address,
+            &[0u8; KEY_COUNT],
+        ))),
+        // W-S quick setup
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            socd_slot_address(SOCD_INDEX_W).unwrap(),
+            &KEYCODE_S.to_le_bytes(),
+        ))),
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            socd_slot_address(SOCD_INDEX_S).unwrap(),
+            &KEYCODE_W.to_le_bytes(),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP.address,
+            &i16_fill(41),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_FN.address,
+            &i16_fill(KEYCODE_EMPTY),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_MAP_COVER.address,
+            &socd_ws,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BIND_MODE.address,
+            &[0u8; KEY_COUNT],
+        ))),
+    ];
+
+    let mut client = Rainy75RtClient::new(MockTransport::new(responses), fast_config());
+    let ad = client.apply_socd_quick_setup(SocdQuickPair::Ad).unwrap();
+    assert_eq!(
+        ad.keys[usize::from(SOCD_INDEX_A)].socd_override_code,
+        KEYCODE_D
+    );
+    assert_eq!(
+        ad.keys[usize::from(SOCD_INDEX_D)].socd_override_code,
+        KEYCODE_A
+    );
+
+    let ws = client.apply_socd_quick_setup(SocdQuickPair::Ws).unwrap();
+    assert_eq!(
+        ws.keys[usize::from(SOCD_INDEX_W)].socd_override_code,
+        KEYCODE_S
+    );
+    assert_eq!(
+        ws.keys[usize::from(SOCD_INDEX_S)].socd_override_code,
+        KEYCODE_W
+    );
+}
+
+/// Combo and DKS codecs match captured hardware slot layout and reject invalid configs.
+#[test]
+fn combo_and_dks_codecs_roundtrip_and_reject_invalid_slots() {
+    // Captured factory slot 0 from physical Rainy 75 RT (v0.0.43).
+    let live_slot0: [u8; 48] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8,
+        0x03, 0x64, 0x00, 0xB8, 0x0B, 0x08, 0x00, 0x18, 0x00, 0x10, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01,
+    ];
+    let decoded_live = decode_advanced_key_slot(0, BindMode::Normal, &live_slot0).unwrap();
+    assert_eq!(decoded_live.top_travel_um, 100);
+    assert_eq!(decoded_live.bottom_travel_um, 3000);
+    assert_eq!(decoded_live.single_press_time, 1);
+    assert_eq!(decoded_live.delay_time, 3);
+    assert_eq!(decoded_live.random_delay_time, 2);
+    assert!(!decoded_live.trigger_original);
+
+    // Combo encoding + cover inversion (trigger_original = true -> cover byte 0).
+    let (combo_bytes, cover) = encode_combo_slot_parts(&ComboKeyConfig {
+        keycodes: [-8, 6, KEYCODE_EMPTY, KEYCODE_EMPTY], // LCtrl + C
+        trigger_original: true,
+    })
+    .unwrap();
+    assert_eq!(cover, 0);
+    assert_eq!(&combo_bytes[0..4], &[0xF8, 0xFF, 0x06, 0x00]);
+    assert!(matches!(
+        encode_combo_slot_parts(&ComboKeyConfig {
+            keycodes: [KEYCODE_EMPTY; 4],
+            trigger_original: false,
+        }),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    // DKS encoding + full 48-byte roundtrip.
+    let dks_cfg = DksKeyConfig {
+        actions: [
+            DksActionInput {
+                keycode: KEYCODE_W,
+                bands: [
+                    DksTriggerMode::Long,
+                    DksTriggerMode::Off,
+                    DksTriggerMode::Off,
+                    DksTriggerMode::Off,
+                ],
+            },
+            DksActionInput {
+                keycode: -7, // LShift
+                bands: [
+                    DksTriggerMode::Off,
+                    DksTriggerMode::Short,
+                    DksTriggerMode::Off,
+                    DksTriggerMode::Off,
+                ],
+            },
+            DksActionInput {
+                keycode: KEYCODE_EMPTY,
+                bands: [DksTriggerMode::Off; 4],
+            },
+            DksActionInput {
+                keycode: KEYCODE_EMPTY,
+                bands: [DksTriggerMode::Off; 4],
+            },
+        ],
+        top_travel_um: 800,
+        bottom_travel_um: 2800,
+        single_press_time: 5,
+        delay_time: 2,
+        random_delay_time: 1,
+        trigger_original: false,
+    };
+    let wire = encode_dks_slot(&dks_cfg).unwrap();
+    assert_eq!(&wire[34..47], &[0xFF; 13]);
+    assert_eq!(wire[47], 1);
+    assert_eq!(u16::from_le_bytes([wire[28], wire[29]]), 40); // 5 * 8
+    let roundtrip = decode_advanced_key_slot(32, BindMode::Dks, &wire).unwrap();
+    assert_eq!(roundtrip.dks_actions[0].keycode, KEYCODE_W);
+    assert_eq!(roundtrip.dks_actions[0].bands[0], DksTriggerMode::Long);
+    assert_eq!(roundtrip.dks_actions[1].keycode, -7);
+    assert_eq!(roundtrip.dks_actions[1].bands[1], DksTriggerMode::Short);
+    assert_eq!(roundtrip.top_travel_um, 800);
+    assert_eq!(roundtrip.bottom_travel_um, 2800);
+    assert_eq!(roundtrip.single_press_time, 5);
+    assert_eq!(roundtrip.delay_time, 2);
+    assert_eq!(roundtrip.random_delay_time, 1);
+
+    // Reject DKS with bottom <= top or without active trigger bands.
+    let mut bad_travel = dks_cfg;
+    bad_travel.bottom_travel_um = 800;
+    assert!(matches!(
+        encode_dks_slot(&bad_travel),
+        Err(Error::InvalidParameter(_))
+    ));
+}
+
+/// Clean-room game presets produce valid performance configs and optional A-D SOCD maps.
+#[test]
+fn game_presets_generate_valid_performance_and_optional_socd() {
+    assert!(game_presets().len() >= 4);
+    for preset in game_presets() {
+        let (perf, socd_off) = build_game_preset(preset.id, false).unwrap();
+        encode_performance_regions(&perf).unwrap();
+        assert!(socd_off.iter().all(|&c| c == KEYCODE_EMPTY));
+
+        let (perf_on, socd_on) = build_game_preset(preset.id, true).unwrap();
+        encode_performance_regions(&perf_on).unwrap();
+        if preset.supports_socd_ad {
+            assert_eq!(socd_on[usize::from(SOCD_INDEX_A)], KEYCODE_D);
+            assert_eq!(socd_on[usize::from(SOCD_INDEX_D)], KEYCODE_A);
+        }
+    }
+    assert!(matches!(
+        build_game_preset("nonexistent", false),
+        Err(Error::InvalidParameter(_))
+    ));
 }

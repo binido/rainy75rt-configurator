@@ -5,20 +5,23 @@ This project is unofficial and is not affiliated with or endorsed by WOBKEY.
 
 ## Status
 
-Phase 0–3 complete on Linux. Full clean-room configurator and protocol research
+Phase 0–4 complete on Linux. Full clean-room configurator and protocol research
 is documented in `docs/research/`, along with `docs/architecture.md` and
 `docs/roadmap.md`.
 
 `rainy75rt-core`, `rainy75rt-cli`, the Tauri backend, and the Svelte 5 desktop
 UI support Rainy 75 RT (`0x36B0:0x352F`) HID discovery, serialized read/write
 protocol communication with CRC-16/MODBUS validation and mandatory readback
-verification, explicit `0x02` Save to flash, open JSON backup and restore,
-Main/Fn key remapping (with `FnFixedKeys` protection), global and per-key RGB
-lighting editing (81-to-85 LED serpentine + 5-LED Spacebar mapping), and
-read-only inspection of Hall-effect performance, switch bodies, profiles, and
-calibration bounds. Hall-effect writes, SOCD/Combo/DKS writes, profile
-switching, calibration writes, resets, and firmware updates remain intentionally
-unimplemented until Phases 4–7.
+verification, explicit `0x02` Save to flash, lossless schema v2 open JSON
+backup and selective restore (v1 compatible), Main/Fn key remapping (with
+`FnFixedKeys` protection), global and per-key RGB lighting editing (81-to-85
+LED serpentine + 5-LED Spacebar mapping), full 8-region Hall-effect performance
+editing (Normal / Rapid Trigger / RT-Pro, dead zones, clean-room starter
+presets), SOCD overrides and A-D/W-S quick setup, Combo (mode 1) and 48-byte
+DKS (mode 2) bindings, plus read-only inspection of switch bodies, profiles,
+and calibration bounds. Profile switching (`0xC0`), live Key Tester streaming,
+calibration writes, resets, and firmware updates remain intentionally
+unimplemented until Phases 5–7.
 
 Hardware verification so far covers Linux x86_64 only; Windows and macOS
 builds have not been verified on physical hardware yet.
@@ -53,8 +56,8 @@ pnpm start
 
 ## Layout
 
-- `crates/rainy75rt-core/` — Tauri-independent HID transport, protocol codec, backup/restore, and serialized client.
-- `crates/rainy75rt-cli/` — standalone CLI (`detect`, `info`, `check`, `read-config`, `diagnose`, `keycodes`, `effects`, `backup`, `restore`, `set-key`, `set-lighting`, `save`).
+- `crates/rainy75rt-core/` — Tauri-independent HID transport, protocol codec, backup/restore, presets, and serialized client.
+- `crates/rainy75rt-cli/` — standalone CLI (`detect`, `info`, `check`, `read-config`, `diagnose`, `keycodes`, `effects`, `presets`, `backup`, `restore`, `set-key`, `set-lighting`, `set-performance`, `set-socd`, `read-advanced`, `set-combo`, `set-dks`, `clear-advanced`, `apply-preset`, `save`).
 - `src-tauri/` — desktop entry point, serialized session state, and typed IPC commands.
 - `src/` — Svelte 5 frontend, Tailwind CSS, shadcn-svelte tokens, and Paraglide JS localization.
 - `messages/` — English (default) and Russian messages. Paraglide reads the

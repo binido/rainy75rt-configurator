@@ -49,3 +49,55 @@ pub const BRIGHTNESS_MAX: u8 = 40;
 pub const BRIGHTNESS_WARN_THRESHOLD: u8 = 10;
 /// Latest known official Rainy 75 RT firmware (`v0.0.47`).
 pub const LATEST_KNOWN_FIRMWARE: u32 = 47;
+
+/// Minimum Normal-mode actuation and release travel in micrometers (`0.10 mm`).
+pub const NORMAL_TRAVEL_MIN_UM: u16 = 100;
+/// Maximum Normal-mode actuation and release travel in micrometers (`3.30 mm`).
+pub const NORMAL_TRAVEL_MAX_UM: u16 = 3300;
+/// Default minimum separation between Normal press and release points (`0.10 mm`).
+pub const NORMAL_MIN_GAP_UM: u16 = 100;
+/// Press distance below which Normal equal-point mode is forced (`0.15 mm`).
+pub const NORMAL_FORCE_EQUAL_THRESHOLD_UM: u16 = 150;
+/// Minimum Rapid Trigger sensitivity in micrometers (`0.01 mm`).
+pub const RT_SENSITIVITY_MIN_UM: u16 = 10;
+/// Threshold at or below which Rapid Trigger sensitivity warns of instability (`0.10 mm`).
+pub const RT_SENSITIVITY_WARN_UM: u16 = 100;
+/// Maximum Rapid Trigger sensitivity in micrometers (`1.00 mm`).
+pub const RT_SENSITIVITY_MAX_UM: u16 = 1000;
+/// Maximum Rapid Trigger top or bottom dead zone in micrometers (`1.00 mm`).
+pub const RT_DEAD_ZONE_MAX_UM: u16 = 1000;
+/// Minimum RT-Pro initial trigger distance in micrometers (`0.10 mm`).
+pub const RT_PRO_INITIAL_MIN_UM: u16 = 100;
+/// Maximum RT-Pro initial trigger distance in micrometers (`3.30 mm`).
+pub const RT_PRO_INITIAL_MAX_UM: u16 = 3300;
+
+/// Number of action slots per DKS or Combo binding.
+pub const ADVANCED_ACTION_COUNT: usize = 4;
+/// Number of trigger bands per DKS action.
+pub const DKS_BAND_COUNT: usize = 4;
+/// Minimum DKS top trigger travel in micrometers (`0.10 mm`).
+pub const DKS_TOP_MIN_UM: u16 = 100;
+/// Maximum DKS top trigger travel in micrometers (`3.20 mm`).
+pub const DKS_TOP_MAX_UM: u16 = 3200;
+/// Maximum DKS bottom trigger travel in micrometers (`3.30 mm`).
+pub const DKS_BOTTOM_MAX_UM: u16 = 3300;
+/// Minimum DKS single-press timing unit (`1..=50`, stored multiplied by 8).
+pub const DKS_SINGLE_TIME_MIN: u16 = 1;
+/// Maximum DKS single-press timing unit (`1..=50`, stored multiplied by 8).
+pub const DKS_SINGLE_TIME_MAX: u16 = 50;
+/// Maximum DKS delay or random-delay timing unit (`0..=10`, stored multiplied by 8).
+pub const DKS_DELAY_TIME_MAX: u16 = 10;
+/// Wire multiplier for DKS timing fields inside a 48-byte slot.
+pub const DKS_TIME_TICK_MULTIPLIER: u16 = 8;
+
+/// Physical key indices used by Rainy 75 RT SOCD quick setup (`A`, `D`, `W`, `S`).
+pub const SOCD_INDEX_A: u8 = 46;
+pub const SOCD_INDEX_D: u8 = 48;
+pub const SOCD_INDEX_W: u8 = 32;
+pub const SOCD_INDEX_S: u8 = 47;
+
+/// HID usage keycodes for `A`, `D`, `S`, and `W`.
+pub const KEYCODE_A: i16 = 4;
+pub const KEYCODE_D: i16 = 7;
+pub const KEYCODE_S: i16 = 22;
+pub const KEYCODE_W: i16 = 26;

@@ -56,11 +56,11 @@ rainy75rt-configurator/
 │   │       │   ├── crc.rs     # CRC-16/IBM (Modbus, poly 0xA001, init 0xFFFF)
 │   │       │   ├── frame.rs   # Read/heartbeat encoding, response/telemetry decoding
 │   │       │   └── memory.rs  # Verified 25-region read map & typed payload decoders
-│   │       ├── model.rs       # Domain structs (DeviceSnapshot, Lighting, Performance, ...)
+│   │       ├── model.rs       # Domain structs (DeviceSnapshot, Performance, AdvancedKeySlot, ...)
 │   │       ├── keycodes.rs    # Clean-room keycode catalog (150 RT codes) & label decoder
-│   │       ├── backup.rs      # Lossless schema v1 JSON backup & selective restore validation
+│   │       ├── backup.rs      # Lossless schema v2 JSON backup (v1 compatible) & selective restore
 │   │       └── client.rs      # Rainy75RtClient<T> & serialized read/write/save session
-│   └── rainy75rt-cli/         # Standalone CLI (detect/info/check/read-config/diagnose/backup/restore/set-key/set-lighting/save)
+│   └── rainy75rt-cli/         # Standalone CLI (diagnostics, keymap, lighting, performance, SOCD, Combo, DKS, presets, backup/restore)
 ├── src-tauri/                 # Desktop shell, Managed AppState mutex, typed IPC commands
 ├── src/                       # Svelte 5 + TypeScript + Tailwind + shadcn-svelte + Paraglide JS
 └── docs/
@@ -177,17 +177,28 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - `diagnose [--path <hid-path>] [--telemetry] [--json]` — end-to-end
   non-destructive health check covering HID enumeration, permissions, read
   integrity across core regions, and optional single-frame heartbeat telemetry.
-- `keycodes [--json]` / `effects [--json]` — offline Rainy 75 RT supported
-  keycode and dynamic lighting effect catalogs.
-- `backup --out <file>` / `restore --in <file> [--keymap-only|--lighting-only] [--save]` —
-  lossless schema v1 JSON backup and selective restore of keymap and lighting
-  regions.
+- `keycodes [--json]` / `effects [--json]` / `presets [--json]` — offline
+  Rainy 75 RT supported keycode, dynamic lighting, and clean-room game preset
+  catalogs.
+- `backup --out <file>` / `restore --in <file> [--keymap-only|--lighting-only|--performance-only|--advanced-only] [--save]` —
+  lossless schema v2 JSON backup (backward-compatible with v1) and selective
+  restore across keymap, lighting, Hall-effect performance, and advanced keys.
 - `set-key --layer <main|fn> --index <0..80> (--code <n>|--clear) [--backup <file>] [--save]` —
   guarded single-key remap or clear (enforces `FnFixedKeys` and RT keycode
   allow-list) with mandatory readback verification.
 - `set-lighting [flags...] [--backup <file>] [--save]` — global and per-key RGB
   editing with brightness `0..=40` bounds (`>10` warning) and readback
   verification.
+- `set-performance --keys <spec> [flags...] [--backup <file>] [--save]` —
+  mode-only (`key_property`) or full 8-region Hall-effect performance editing
+  with Normal ordering checks, `<= 0.10 mm` RT warning, and readback
+  verification.
+- `set-socd (--index <n> (--code <c>|--clear) | --quick <ad|ws> | --clear-all)` —
+  per-key SOCD override or opposing-key quick setup with readback verification.
+- `read-advanced --index <n>` / `set-combo` / `set-dks` / `clear-advanced` —
+  inspect and edit 48-byte Combo (mode 1) and DKS (mode 2) binding slots.
+- `apply-preset --id <preset> [--socd-ad]` — apply a clean-room starter game
+  preset across all 8 performance regions and SOCD overrides.
 - `save [--path <hid-path>]` — commit current RAM changes to keyboard flash
   via `0x02`.
 
@@ -204,11 +215,15 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   `transport_error`, `internal_error`) for clean frontend localization and
   recovery actions.
 - Commands exposed:
-  - Read / session: `detect_devices`, `connect_device`, `disconnect_device`,
-    `get_connection_status`, `get_device_info`, `read_device_config`,
-    `get_supported_keycodes`, `get_dynamic_effects`
+  - Read / session / catalogs: `detect_devices`, `connect_device`,
+    `disconnect_device`, `get_connection_status`, `get_device_info`,
+    `read_device_config`, `get_supported_keycodes`, `get_dynamic_effects`,
+    `get_game_presets`, `read_advanced_key_slot`
   - Guarded writes & persistence: `set_key_mapping`, `clear_key_mapping`,
-    `update_lighting_global`, `update_per_key_lighting`, `save_to_flash`,
+    `update_lighting_global`, `update_per_key_lighting`, `update_performance`,
+    `set_socd_override`, `clear_socd_override`, `apply_socd_quick_setup`,
+    `clear_all_socd_overrides`, `set_combo_key`, `set_dks_key`,
+    `clear_advanced_key`, `apply_game_preset`, `save_to_flash`,
     `export_config_backup`, `restore_config_backup`
 
 ### 6. Frontend (`src/`)
@@ -226,22 +241,27 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     firmware < 0.0.47)
   - Interactive 81-key ANSI 75% Keymap editor (Main/Fn layers, `FnFixedKeys`
     lock badges, right-click clear, categorized/searchable keycode picker)
+  - Hall-Effect Performance editor (multi-select 81-key grid with N/RT/PRO
+    overlays, Normal ordering & `< 0.15 mm` equal link, RT `< 0.10 mm` and
+    `0.005 mm` fine-step toggles, linked/split sensitivity, low-threshold
+    warning, RT-Pro initial trigger, and 4 clean-room starter presets)
+  - Advanced Keys editor (SOCD overrides + A-D/W-S quick setup + anti-cheat
+    notice, 4-key Combo editor, and 4-action × 4-zone DKS editor)
   - RGB Lighting editor (master toggle, 20 dynamic presets, H/S/V `0..=40` with
     `>10` confirmation warning, speed, Caps/Fn/WinLock/tactile indicators,
     sleep timeout, and multi-select per-key static/dynamic RGB grid with fast
     selection sets)
-  - Read-only configuration overview for upcoming phases: Profiles, Hall-Effect
-    Performance summary, Switch bodies & Calibration bounds
+  - Read-only overview for upcoming phases: Profiles, Switch bodies &
+    Calibration bounds
   - Clear, localized error banners with actionable troubleshooting hints.
 
-## Future Write Architecture (Phase 4+)
+## Future Write Architecture (Phase 5+)
 
-1. Phase 4 extends typed domain mutations to the 8 Hall-effect performance
-   regions (with mandatory 8-region readback), SOCD override layer, Combo keys,
-   and 48-byte DKS slots.
-2. Phase 5 adds `0xC0` profile switching (after hardware verification of
-   per-profile vs. global flash banking), profile renaming, and full-snapshot
-   open JSON export/import.
+1. Phase 5 adds `0xC0` profile switching (building on the confirmed
+   `0x8008xxxx` per-profile firmware banking), profile renaming (64-byte UTF-8
+   slots), and profile 3/4 enable toggles.
+2. Phase 6 adds continuous ~25 Hz Key Tester live travel depth streaming, fixed
+   switch-body selection, and gated manual/auto calibration controls.
 3. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
    `0xFE` calibration write, `0xFC` DFU) remain explicitly gated behind future
    hardware verification and double-confirmation dialogs. Active firmware

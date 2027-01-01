@@ -15,9 +15,10 @@ RT-Pro is available on Rainy 75 RT (`RTProMode = 1`). The initial trigger
 distance was added in firmware 0.0.38 (changelog); the connected keyboard runs
 0.0.43.
 
-**Confidence:** all stored regions, units and current live values are
-**Confirmed** via reads. UI slider ranges/defaults and write/verify flow are
-**Documented** from the live bundle.
+**Confidence:** all 8 stored regions, units, current live values, mode-only
+`key_property` writes, and full 8-region write/readback round-trips are
+**Confirmed** on firmware v0.0.43. UI slider ranges/defaults are **Documented**
+from the live bundle.
 
 ## Memory map (all values `uint16 LE`, unit = 0.001 mm = 1 µm)
 
@@ -88,7 +89,7 @@ zones) remain active; the Normal trigger/release sliders (`itinerary`,
 actuation point is triggered for the first time, trigger/reset positions are
 dynamically adjusted during pressing, ending after lifting to the reset point.
 
-## Write / readback protocol (Documented)
+## Write / readback protocol (Confirmed in Phase 4)
 
 - Changing mode only: `writePerformanceModeData` writes `key_property`
   (81 bytes) then reads it back and checks equality.

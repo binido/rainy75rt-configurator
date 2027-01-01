@@ -18,10 +18,17 @@
   import { m } from "./paraglide/messages.js";
   import { getLocale, setLocale } from "./paraglide/runtime.js";
   import { downloadBackupJson, readBackupFile } from "$lib/backupFile.js";
+  import AdvancedKeysPanel from "$lib/components/AdvancedKeysPanel.svelte";
   import KeymapPanel from "$lib/components/KeymapPanel.svelte";
   import LightingPanel from "$lib/components/LightingPanel.svelte";
+  import PerformancePanel from "$lib/components/PerformancePanel.svelte";
   import {
+    applyGamePreset,
+    applySocdQuickSetup,
+    clearAdvancedKey,
+    clearAllSocdOverrides,
     clearKeyMapping,
+    clearSocdOverride,
     connectDevice,
     detectDevices,
     disconnectDevice,
@@ -29,15 +36,21 @@
     getConnectionStatus,
     getDeviceInfo,
     getDynamicEffects,
+    getGamePresets,
     getSupportedKeycodes,
     isDesktopRuntime,
     normalizeIpcError,
+    readAdvancedKeySlot,
     readDeviceConfig,
     restoreConfigBackup,
     saveToFlash,
+    setComboKey,
+    setDksKey,
     setKeyMapping,
+    setSocdOverride,
     updateLightingGlobal,
     updatePerKeyLighting,
+    updatePerformance,
   } from "$lib/ipc.js";
   import {
     countKeyModes,
@@ -53,15 +66,21 @@
     switchLabel,
   } from "$lib/format.js";
   import type {
+    AdvancedKeySlot,
+    ComboKeyConfig,
     ConnectionStatus,
     DetectedDevice,
     DeviceSnapshot,
+    DksKeyConfig,
     DynamicEffectPreset,
+    GamePresetInfo,
     IpcError,
     KeyLayer,
     KeycodeInfo,
     LightingGlobalUpdate,
     PerKeyLightingUpdate,
+    PerformanceUpdate,
+    SocdQuickPair,
   } from "$lib/types.js";
 
   const prefersDark = new MediaQuery("prefers-color-scheme: dark");
@@ -75,13 +94,17 @@
   let devices = $state<DetectedDevice[]>([]);
   let keycodes = $state<KeycodeInfo[]>([]);
   let effects = $state<DynamicEffectPreset[]>([]);
+  let presets = $state<GamePresetInfo[]>([]);
   let status = $state<ConnectionStatus>({
     connected: false,
     device: null,
     summary: null,
   });
   let snapshot = $state<DeviceSnapshot | null>(null);
-  let activeTab = $state<"overview" | "keymap" | "lighting">("overview");
+  let loadedSlot = $state<AdvancedKeySlot | null>(null);
+  let activeTab = $state<
+    "overview" | "keymap" | "performance" | "advanced" | "lighting"
+  >("overview");
   let hasUnsavedChanges = $state(false);
   let notice = $state<string | null>(null);
   let error = $state<IpcError | null>(null);
@@ -239,11 +262,117 @@
       const backup = await readBackupFile(file);
       snapshot = await restoreConfigBackup(
         backup,
-        { keymap: true, lighting: true },
+        {
+          keymap: true,
+          lighting: true,
+          performance: Boolean(backup.regions.performance),
+          advanced: Boolean(backup.regions.advanced),
+        },
         false,
       );
+      loadedSlot = null;
       hasUnsavedChanges = true;
       notice = m.status_backup_restored();
+    });
+  }
+
+  async function handleUpdatePerformance(update: PerformanceUpdate) {
+    await runAction(async () => {
+      const updated = await updatePerformance(update);
+      if (snapshot) {
+        snapshot = { ...snapshot, performance: updated };
+      }
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleApplyPreset(presetId: string, enableSocdAd: boolean) {
+    await runAction(async () => {
+      snapshot = await applyGamePreset(presetId, enableSocdAd);
+      loadedSlot = null;
+      hasUnsavedChanges = true;
+      notice = m.status_preset_applied();
+    });
+  }
+
+  async function handleSetSocd(keyIndex: number, keycode: number) {
+    await runAction(async () => {
+      const keymap = await setSocdOverride(keyIndex, keycode);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap };
+      }
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleClearSocd(keyIndex: number) {
+    await runAction(async () => {
+      const keymap = await clearSocdOverride(keyIndex);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap };
+      }
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleQuickSocd(pair: SocdQuickPair) {
+    await runAction(async () => {
+      const keymap = await applySocdQuickSetup(pair);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap };
+      }
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleClearAllSocd() {
+    await runAction(async () => {
+      const keymap = await clearAllSocdOverrides();
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap };
+      }
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleLoadAdvancedSlot(keyIndex: number) {
+    await runAction(async () => {
+      loadedSlot = await readAdvancedKeySlot(keyIndex);
+    });
+  }
+
+  async function handleSetCombo(keyIndex: number, config: ComboKeyConfig) {
+    await runAction(async () => {
+      const res = await setComboKey(keyIndex, config);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap: res.keymap };
+      }
+      loadedSlot = res.slot;
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleSetDks(keyIndex: number, config: DksKeyConfig) {
+    await runAction(async () => {
+      const res = await setDksKey(keyIndex, config);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap: res.keymap };
+      }
+      loadedSlot = res.slot;
+      hasUnsavedChanges = true;
+    });
+  }
+
+  async function handleClearAdvanced(keyIndex: number) {
+    await runAction(async () => {
+      const keymap = await clearAdvancedKey(keyIndex);
+      if (snapshot) {
+        snapshot = { ...snapshot, keymap };
+      }
+      if (loadedSlot?.keyIndex === keyIndex) {
+        loadedSlot = await readAdvancedKeySlot(keyIndex);
+      }
+      hasUnsavedChanges = true;
     });
   }
 
@@ -251,9 +380,10 @@
     if (inDesktop) {
       void (async () => {
         try {
-          [keycodes, effects] = await Promise.all([
+          [keycodes, effects, presets] = await Promise.all([
             getSupportedKeycodes(),
             getDynamicEffects(),
+            getGamePresets(),
           ]);
         } catch (err) {
           error = normalizeIpcError(err);
@@ -596,6 +726,28 @@
         <button
           type="button"
           class={`rounded-md px-3 py-1.5 text-xs font-medium ${
+            activeTab === "performance"
+              ? "bg-primary text-primary-foreground"
+              : "border border-border bg-card hover:bg-accent"
+          }`}
+          onclick={() => (activeTab = "performance")}
+        >
+          {m.tab_performance()}
+        </button>
+        <button
+          type="button"
+          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
+            activeTab === "advanced"
+              ? "bg-primary text-primary-foreground"
+              : "border border-border bg-card hover:bg-accent"
+          }`}
+          onclick={() => (activeTab = "advanced")}
+        >
+          {m.tab_advanced()}
+        </button>
+        <button
+          type="button"
+          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
             activeTab === "lighting"
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
@@ -613,6 +765,30 @@
           {busy}
           onRemap={handleRemapKey}
           onClear={handleClearKey}
+        />
+      {:else if activeTab === "performance"}
+        <PerformancePanel
+          keys={snapshot.keymap.keys}
+          performance={snapshot.performance}
+          {presets}
+          {busy}
+          onApplyPerformance={handleUpdatePerformance}
+          onApplyPreset={handleApplyPreset}
+        />
+      {:else if activeTab === "advanced"}
+        <AdvancedKeysPanel
+          keymap={snapshot.keymap}
+          {keycodes}
+          {loadedSlot}
+          {busy}
+          onSetSocd={handleSetSocd}
+          onClearSocd={handleClearSocd}
+          onQuickSocd={handleQuickSocd}
+          onClearAllSocd={handleClearAllSocd}
+          onLoadSlot={handleLoadAdvancedSlot}
+          onSetCombo={handleSetCombo}
+          onSetDks={handleSetDks}
+          onClearAdvanced={handleClearAdvanced}
         />
       {:else if activeTab === "lighting"}
         <LightingPanel

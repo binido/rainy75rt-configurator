@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::protocol::memory::BIND_KEY_SETTING_SLOT_LEN;
 use crate::protocol::{KEY_COUNT, LED_COUNT, PRODUCT_ID, VENDOR_ID};
 
 /// Current schema version for open Rainy 75 RT JSON backups.
-pub const BACKUP_SCHEMA_VERSION: u32 = 1;
+pub const BACKUP_SCHEMA_VERSION: u32 = 2;
 
 /// Selective sections restored from a `ConfigBackup`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +13,10 @@ pub const BACKUP_SCHEMA_VERSION: u32 = 1;
 pub struct BackupRestoreScope {
     pub keymap: bool,
     pub lighting: bool,
+    #[serde(default)]
+    pub performance: bool,
+    #[serde(default)]
+    pub advanced: bool,
 }
 
 impl Default for BackupRestoreScope {
@@ -19,11 +24,56 @@ impl Default for BackupRestoreScope {
         Self {
             keymap: true,
             lighting: true,
+            performance: true,
+            advanced: true,
         }
     }
 }
 
-/// Raw keymap and lighting region bytes for lossless backup and restore.
+impl BackupRestoreScope {
+    /// Returns a scope enabling every section present in `backup`.
+    pub fn for_backup(backup: &ConfigBackup) -> Self {
+        Self {
+            keymap: true,
+            lighting: true,
+            performance: backup.regions.performance.is_some(),
+            advanced: backup.regions.advanced.is_some(),
+        }
+    }
+}
+
+/// Raw 48-byte advanced key slot captured for one active Combo or DKS key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedSlotBackup {
+    pub key_index: u8,
+    pub bytes: Vec<u8>,
+}
+
+/// Raw Hall-effect performance region bytes (8 regions) for lossless backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceBackupRegions {
+    pub key_property: Vec<u8>,
+    pub key_normal_press: Vec<u8>,
+    pub key_normal_return: Vec<u8>,
+    pub key_press: Vec<u8>,
+    pub key_return: Vec<u8>,
+    pub key_top_dead: Vec<u8>,
+    pub key_bottom_dead: Vec<u8>,
+    pub key_press_pro: Vec<u8>,
+}
+
+/// Raw SOCD, bind-mode, and active 48-byte slot bytes for lossless backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedBackupRegions {
+    pub key_map_cover: Vec<u8>,
+    pub key_bind_mode: Vec<u8>,
+    pub bind_slots: Vec<AdvancedSlotBackup>,
+}
+
+/// Raw region bytes captured for lossless backup and restore.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupRegions {
@@ -34,6 +84,10 @@ pub struct BackupRegions {
     pub key_rgb_public: Vec<u8>,
     pub key_dynamic: Vec<u8>,
     pub tactile_light: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceBackupRegions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advanced: Option<AdvancedBackupRegions>,
 }
 
 /// Open, versioned configuration backup produced before mutating device settings.
@@ -51,11 +105,11 @@ pub struct ConfigBackup {
 }
 
 impl ConfigBackup {
-    /// Validates backup schema, USB product identity, and exact region byte lengths.
+    /// Validates backup schema (v1 or v2), USB product identity, and exact region byte lengths.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.schema_version != BACKUP_SCHEMA_VERSION {
+        if self.schema_version != 1 && self.schema_version != BACKUP_SCHEMA_VERSION {
             return Err(Error::InvalidParameter(format!(
-                "unsupported backup schema version {}, expected {BACKUP_SCHEMA_VERSION}",
+                "unsupported backup schema version {}, expected 1 or {BACKUP_SCHEMA_VERSION}",
                 self.schema_version
             )));
         }
@@ -72,6 +126,48 @@ impl ConfigBackup {
         check_len("key_rgb_public", &self.regions.key_rgb_public, 9)?;
         check_len("key_dynamic", &self.regions.key_dynamic, 5)?;
         check_len("tactile_light", &self.regions.tactile_light, 1)?;
+
+        if self.schema_version == BACKUP_SCHEMA_VERSION {
+            if self.regions.performance.is_none() {
+                return Err(Error::InvalidParameter(
+                    "schema v2 backup is missing performance regions".to_owned(),
+                ));
+            }
+            if self.regions.advanced.is_none() {
+                return Err(Error::InvalidParameter(
+                    "schema v2 backup is missing advanced key regions".to_owned(),
+                ));
+            }
+        }
+
+        if let Some(perf) = &self.regions.performance {
+            check_len("key_property", &perf.key_property, KEY_COUNT)?;
+            check_len("key_normalPress", &perf.key_normal_press, KEY_COUNT * 2)?;
+            check_len("key_normalReturn", &perf.key_normal_return, KEY_COUNT * 2)?;
+            check_len("key_press", &perf.key_press, KEY_COUNT * 2)?;
+            check_len("key_return", &perf.key_return, KEY_COUNT * 2)?;
+            check_len("key_topDead", &perf.key_top_dead, KEY_COUNT * 2)?;
+            check_len("key_bottomDead", &perf.key_bottom_dead, KEY_COUNT * 2)?;
+            check_len("key_press_pro", &perf.key_press_pro, KEY_COUNT * 2)?;
+        }
+
+        if let Some(adv) = &self.regions.advanced {
+            check_len("key_map_cover", &adv.key_map_cover, KEY_COUNT * 2)?;
+            check_len("key_bind_mode", &adv.key_bind_mode, KEY_COUNT)?;
+            for slot in &adv.bind_slots {
+                if usize::from(slot.key_index) >= KEY_COUNT {
+                    return Err(Error::InvalidParameter(format!(
+                        "backup advanced slot index {} out of range 0..{KEY_COUNT}",
+                        slot.key_index
+                    )));
+                }
+                check_len(
+                    "bind_key_setting",
+                    &slot.bytes,
+                    usize::from(BIND_KEY_SETTING_SLOT_LEN),
+                )?;
+            }
+        }
         Ok(())
     }
 }

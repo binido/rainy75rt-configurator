@@ -1,10 +1,11 @@
 use rainy75rt_core::{
-    BackupRestoreScope, KEY_COUNT, KeyLayer, LedMode, LightingGlobalUpdate, PRODUCT_ID,
-    PROFILE_COUNT, PerKeyLightingUpdate, Rainy75RtClient, RgbColor, USAGE_ID, USAGE_PAGE,
-    VENDOR_ID, enumerate_devices,
+    BackupRestoreScope, BindMode, ComboKeyConfig, DksActionInput, DksKeyConfig, DksTriggerMode,
+    KEY_COUNT, KEYCODE_EMPTY, KeyLayer, KeyMode, LedMode, LightingGlobalUpdate, PRODUCT_ID,
+    PROFILE_COUNT, PerKeyLightingUpdate, PerformanceUpdate, Rainy75RtClient, RgbColor,
+    SocdQuickPair, USAGE_ID, USAGE_PAGE, VENDOR_ID, enumerate_devices,
 };
 
-/// Connected Rainy 75 RT is discovered, read, and passes reversible RAM write round-trips.
+/// Connected Rainy 75 RT passes reversible RAM write round-trips for keymap, RGB, Hall-effect, SOCD, Combo, and DKS.
 #[test]
 fn physical_device_detect_read_and_reversible_ram_roundtrip() {
     let devices = enumerate_devices().expect("HID enumeration failed");
@@ -27,7 +28,7 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
 
     let backup = client
         .export_backup()
-        .expect("failed to export pre-test backup");
+        .expect("failed to export pre-test schema v2 backup");
     let orig_snapshot = client
         .read_full_snapshot()
         .expect("failed to read configuration snapshot");
@@ -96,23 +97,139 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
             return Err("per-key RGB readback did not match written Static #123456".to_owned());
         }
 
+        // 4. Hall-effect mode-only update + full 8-region RT-Pro parameter update on key 32 (W).
+        let mode_only = client
+            .apply_performance_update(&PerformanceUpdate {
+                key_indices: vec![32],
+                mode: Some(KeyMode::RapidTrigger),
+                ..Default::default()
+            })
+            .map_err(|err| format!("mode-only performance write failed: {err}"))?;
+        if mode_only.modes[32] != KeyMode::RapidTrigger {
+            return Err("mode-only write did not set W to RapidTrigger".to_owned());
+        }
+
+        let full_perf = client
+            .apply_performance_update(&PerformanceUpdate {
+                key_indices: vec![32],
+                mode: Some(KeyMode::RapidTriggerPro),
+                rt_press_um: Some(150),
+                rt_return_um: Some(150),
+                top_dead_zone_um: Some(100),
+                bottom_dead_zone_um: Some(100),
+                rt_pro_initial_press_um: Some(800),
+                ..Default::default()
+            })
+            .map_err(|err| format!("8-region performance write failed: {err}"))?;
+        if full_perf.modes[32] != KeyMode::RapidTriggerPro
+            || full_perf.rt_press_um[32] != 150
+            || full_perf.rt_return_um[32] != 150
+            || full_perf.top_dead_zone_um[32] != 100
+            || full_perf.bottom_dead_zone_um[32] != 100
+            || full_perf.rt_pro_initial_press_um[32] != 800
+        {
+            return Err("8-region performance readback mismatch on key 32".to_owned());
+        }
+
+        // 5. SOCD quick setup (A-D and W-S opposing overrides).
+        let socd_ad = client
+            .apply_socd_quick_setup(SocdQuickPair::Ad)
+            .map_err(|err| format!("SOCD A-D write failed: {err}"))?;
+        if socd_ad.keys[46].socd_override_code != 7 || socd_ad.keys[48].socd_override_code != 4 {
+            return Err("SOCD A-D readback mismatch".to_owned());
+        }
+        let socd_ws = client
+            .apply_socd_quick_setup(SocdQuickPair::Ws)
+            .map_err(|err| format!("SOCD W-S write failed: {err}"))?;
+        if socd_ws.keys[32].socd_override_code != 22 || socd_ws.keys[47].socd_override_code != 26 {
+            return Err("SOCD W-S readback mismatch".to_owned());
+        }
+
+        // 6. Combo (mode 1) and DKS (mode 2) 48-byte slot writes + readback on key 1 (F1).
+        let (combo_km, combo_slot) = client
+            .set_combo_key(
+                1,
+                &ComboKeyConfig {
+                    keycodes: [-8, 6, KEYCODE_EMPTY, KEYCODE_EMPTY],
+                    trigger_original: true,
+                },
+            )
+            .map_err(|err| format!("Combo write failed: {err}"))?;
+        if combo_km.keys[1].bind_mode != BindMode::Combo
+            || combo_slot.combo_keycodes != [-8, 6, KEYCODE_EMPTY, KEYCODE_EMPTY]
+            || !combo_slot.trigger_original
+        {
+            return Err("Combo readback mismatch on key 1".to_owned());
+        }
+
+        let (dks_km, dks_slot) = client
+            .set_dks_key(
+                1,
+                &DksKeyConfig {
+                    actions: [
+                        DksActionInput {
+                            keycode: 26, // W
+                            bands: [
+                                DksTriggerMode::Long,
+                                DksTriggerMode::Off,
+                                DksTriggerMode::Off,
+                                DksTriggerMode::Off,
+                            ],
+                        },
+                        DksActionInput {
+                            keycode: -7, // LShift
+                            bands: [
+                                DksTriggerMode::Off,
+                                DksTriggerMode::Short,
+                                DksTriggerMode::Off,
+                                DksTriggerMode::Off,
+                            ],
+                        },
+                        DksActionInput {
+                            keycode: KEYCODE_EMPTY,
+                            bands: [DksTriggerMode::Off; 4],
+                        },
+                        DksActionInput {
+                            keycode: KEYCODE_EMPTY,
+                            bands: [DksTriggerMode::Off; 4],
+                        },
+                    ],
+                    top_travel_um: 800,
+                    bottom_travel_um: 2800,
+                    single_press_time: 5,
+                    delay_time: 2,
+                    random_delay_time: 1,
+                    trigger_original: false,
+                },
+            )
+            .map_err(|err| format!("DKS write failed: {err}"))?;
+        if dks_km.keys[1].bind_mode != BindMode::Dks
+            || dks_slot.top_travel_um != 800
+            || dks_slot.bottom_travel_um != 2800
+            || dks_slot.single_press_time != 5
+            || dks_slot.delay_time != 2
+            || dks_slot.random_delay_time != 1
+            || dks_slot.trigger_original
+            || dks_slot.dks_actions[0].keycode != 26
+            || dks_slot.dks_actions[0].bands[0] != DksTriggerMode::Long
+            || dks_slot.dks_actions[1].keycode != -7
+            || dks_slot.dks_actions[1].bands[1] != DksTriggerMode::Short
+        {
+            return Err("DKS 48-byte slot readback mismatch on key 1".to_owned());
+        }
+
         Ok(())
     })();
 
-    let restore_result = client.restore_backup(
-        &backup,
-        BackupRestoreScope {
-            keymap: true,
-            lighting: true,
-        },
-        false,
-    );
+    let restore_result =
+        client.restore_backup(&backup, BackupRestoreScope::for_backup(&backup), false);
 
     if let Err(err) = probe_result {
         panic!("reversible RAM probe failed (restore result: {restore_result:?}): {err}");
     }
-    let restored = restore_result.expect("failed to restore backup");
+    let restored = restore_result.expect("failed to restore schema v2 backup");
     assert_eq!(restored.keymap, orig_snapshot.keymap);
+    assert_eq!(restored.performance, orig_snapshot.performance);
     assert_eq!(restored.lighting, orig_snapshot.lighting);
 
     let telemetry = client

@@ -33,9 +33,10 @@ four empty keycodes (1000 each), topJourney = 100 (0.1 mm), bottomJourney =
 random storage 16 (÷8 = 2), padding `0xFF` ×13, cover = 1. The slot exists
 even when mode is 0; its fields are only used when mode is 1 or 2.
 
-**Confidence:** layout and write behaviour are **Documented** from the live
-bundle; base address/slot layout and raw slot contents are **Confirmed** by
-hardware read; write commands and live triggering behaviour were not tested.
+**Confidence:** base address, 48-byte slot layout, Combo (mode 1) and DKS
+(mode 2) RAM write/readback sequences are **Confirmed** on firmware v0.0.43;
+physical key-press triggering behaviour and exact firmware tick units for DKS
+bands/timings remain **Inferred/Unknown**.
 
 ## Combo / Group key (`组合键`, mode 1)
 
@@ -149,6 +150,6 @@ thresholds were not tested on hardware.
 
 ## Limitations
 
-- No live write/trigger test was performed (read-only hardware rule).
-- Slot data for keys with mode 1/2 cannot be inspected on the current keyboard
-  because all keys are mode 0; only base/slot-0 read was performed.
+- Physical key-press triggering of Combo/DKS bindings and exact firmware DKS
+  band/timing units were not exercised on hardware (RAM write and readback of
+  mode 1 and mode 2 slots are Confirmed in Phase 4).
