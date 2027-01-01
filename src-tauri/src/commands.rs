@@ -1,15 +1,19 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rainy75rt_core::{
-    AdvancedKeySlot, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DetectedDevice,
-    DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error, GamePresetInfo,
-    ImportOptions, ImportResult, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig,
-    LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState,
-    Rainy75RtClient, SocdQuickPair, dynamic_effect_presets, enumerate_devices, game_presets,
+    AdvancedKeySlot, BackupRestoreScope, CalibrationConfig, ComboKeyConfig, ConfigBackup,
+    DetectedDevice, DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error,
+    GamePresetInfo, ImportOptions, ImportResult, KeyLayer, KeycodeInfo, KeymapConfig,
+    LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig,
+    PerformanceUpdate, ProfileState, Rainy75RtClient, SocdQuickPair, SwitchPresetInfo, SwitchType,
+    dynamic_effect_presets, enumerate_devices, fixed_switch_presets, game_presets,
     supported_keycodes,
 };
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::state::{AppState, ConnectedSession, ConnectionStatus, IpcError};
 
@@ -77,12 +81,19 @@ pub fn get_game_presets() -> Vec<GamePresetInfo> {
     game_presets().to_vec()
 }
 
+/// Returns the four fixed magnetic switch profiles supported by Rainy 75 RT.
+#[tauri::command]
+pub fn get_switch_presets() -> Vec<SwitchPresetInfo> {
+    fixed_switch_presets().to_vec()
+}
+
 /// Connects to a Rainy 75 RT interface (optionally by explicit path) and reads basic device info.
 #[tauri::command]
 pub async fn connect_device(
     state: State<'_, AppState>,
     path: Option<String>,
 ) -> Result<ConnectionStatus, IpcError> {
+    state.stop_tester();
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         let mut guard = session_lock
@@ -117,6 +128,7 @@ pub async fn connect_device(
 /// Closes any active keyboard connection cleanly.
 #[tauri::command]
 pub async fn disconnect_device(state: State<'_, AppState>) -> Result<ConnectionStatus, IpcError> {
+    state.stop_tester();
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         let mut guard = session_lock
@@ -560,4 +572,125 @@ pub async fn apply_game_preset(
         })
     })
     .await
+}
+
+/// Assigns one of the four fixed magnetic switch types to selected keys in RAM with readback verify.
+#[tauri::command]
+pub async fn set_switch_bodies(
+    state: State<'_, AppState>,
+    key_indices: Vec<u8>,
+    switch_type: SwitchType,
+) -> Result<Vec<SwitchType>, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.set_switch_bodies(&key_indices, switch_type)
+        })
+    })
+    .await
+}
+
+/// Toggles firmware auto-calibration (`0x80080B89`) with readback verification and optional flash save.
+#[tauri::command]
+pub async fn set_auto_calibration(
+    state: State<'_, AppState>,
+    enabled: bool,
+    save: bool,
+) -> Result<CalibrationConfig, IpcError> {
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.set_auto_calibration(enabled, save)
+        })
+    })
+    .await
+}
+
+/// Starts continuous ~25 Hz read-only Key Tester telemetry streaming via `key-tester-frame` events.
+#[tauri::command]
+pub async fn start_key_tester(app: AppHandle, state: State<'_, AppState>) -> Result<(), IpcError> {
+    state.stop_tester();
+
+    {
+        let guard = state
+            .session
+            .lock()
+            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        match guard.as_ref() {
+            Some(active) if active.client.is_connected() => {}
+            _ => return Err(IpcError::from(Error::NotConnected)),
+        }
+    }
+
+    let running = Arc::clone(&state.tester_running);
+    let session_lock = Arc::clone(&state.session);
+    running.store(true, Ordering::SeqCst);
+
+    let handle = thread::spawn(move || {
+        let mut last_hb = Instant::now() - Duration::from_secs(2);
+        while running.load(Ordering::SeqCst) {
+            let step_result = {
+                let Ok(mut guard) = session_lock.lock() else {
+                    break;
+                };
+                let Some(active) = guard.as_mut() else {
+                    break;
+                };
+                if !active.client.is_connected() {
+                    *guard = None;
+                    break;
+                }
+
+                if last_hb.elapsed() >= Duration::from_millis(900) {
+                    if let Err(err) = active.client.send_heartbeat() {
+                        if !active.client.is_connected() {
+                            *guard = None;
+                        }
+                        Err(err)
+                    } else {
+                        last_hb = Instant::now();
+                        active
+                            .client
+                            .poll_telemetry_frame(Duration::from_millis(45))
+                    }
+                } else {
+                    active
+                        .client
+                        .poll_telemetry_frame(Duration::from_millis(45))
+                }
+            };
+
+            match step_result {
+                Ok(Some(frame)) => {
+                    let _ = app.emit("key-tester-frame", frame);
+                }
+                Ok(None) => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(Error::DeviceDisconnected(_) | Error::NotConnected) => {
+                    break;
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "Transient error during Key Tester polling");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("key-tester-stopped", ());
+    });
+
+    let mut guard = state
+        .tester_handle
+        .lock()
+        .map_err(|_| IpcError::internal("tester handle lock poisoned"))?;
+    *guard = Some(handle);
+    Ok(())
+}
+
+/// Stops any active Key Tester telemetry stream cleanly.
+#[tauri::command]
+pub async fn stop_key_tester(state: State<'_, AppState>) -> Result<(), IpcError> {
+    state.stop_tester();
+    Ok(())
 }

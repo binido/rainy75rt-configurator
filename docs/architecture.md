@@ -125,7 +125,7 @@ rainy75rt-configurator/
     - `InboundFrame::ReadResponse { opcode, address, length, payload }` (for
       opcode `0x04`, or `0x01` if ever returned)
     - `InboundFrame::Telemetry(TelemetryFrame)` (for opcode `0xFD`,
-      `plen == 1001`)
+      1001-byte raw+height or 979-byte 6-sample averaged raw)
     - `InboundFrame::ConfigChanged { profile_index }` (for opcode `0xC0`,
       `plen == 6`)
 - **Memory map & decoders (`memory`)**:
@@ -180,9 +180,14 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - `diagnose [--path <hid-path>] [--telemetry] [--json]` — end-to-end
   non-destructive health check covering HID enumeration, permissions, read
   integrity across core regions, and optional single-frame heartbeat telemetry.
-- `keycodes [--json]` / `effects [--json]` / `presets [--json]` — offline
-  Rainy 75 RT supported keycode, dynamic lighting, and clean-room game preset
+- `keycodes [--json]` / `effects [--json]` / `presets [--json]` / `switches [--json]` — offline
+  Rainy 75 RT supported keycode, dynamic lighting, game preset, and fixed switch
   catalogs.
+- `telemetry [--frames <n>] [--json]` — live ~25 Hz read-only `0xFD` key travel
+  depth streamer.
+- `set-switch --keys <spec> --type <rgb-magneto|magneto|ciyu-pro|tianwang>` /
+  `set-auto-calib --enabled <on|off> [--no-save]` — fixed switch-body assignment
+  with 162-byte readback verify and firmware auto-calibration toggle.
 - `backup --out <file> [--sections keymap,lighting,performance,advanced]` /
   `restore --in <file> [...]` /
   `import --in <file> [--sections ...] [--allow-firmware-mismatch] [--pre-backup <file>] [--save]` —
@@ -227,15 +232,16 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   - Read / session / catalogs: `detect_devices`, `connect_device`,
     `disconnect_device`, `get_connection_status`, `get_device_info`,
     `read_device_config`, `get_supported_keycodes`, `get_dynamic_effects`,
-    `get_game_presets`, `read_advanced_key_slot`
+    `get_game_presets`, `get_switch_presets`, `read_advanced_key_slot`,
+    `start_key_tester`, `stop_key_tester`
   - Guarded writes & persistence: `set_key_mapping`, `clear_key_mapping`,
     `update_lighting_global`, `update_per_key_lighting`, `update_performance`,
     `set_socd_override`, `clear_socd_override`, `apply_socd_quick_setup`,
     `clear_all_socd_overrides`, `set_combo_key`, `set_dks_key`,
     `clear_advanced_key`, `apply_game_preset`, `switch_profile`,
-    `set_profile_name`, `set_profile_enabled`, `save_to_flash`,
-    `export_config_backup`, `export_config_sections`, `restore_config_backup`,
-    `import_config`
+    `set_profile_name`, `set_profile_enabled`, `set_switch_bodies`,
+    `set_auto_calibration`, `save_to_flash`, `export_config_backup`,
+    `export_config_sections`, `restore_config_backup`, `import_config`
 
 ### 6. Frontend (`src/`)
 
@@ -266,14 +272,16 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     unsaved-changes confirmation, inline 10-char profile rename, profile 3/4
     enable toggles, selective open JSON export, and firmware-checked selective
     import with automatic pre-import backup and one-click Undo)
-  - Read-only overview for upcoming phases: Switch bodies & Calibration bounds
+  - Live Diagnostics, Switches & Calibration panel (continuous ~25 Hz Key Tester
+    with per-key fill bar, travel %, `raw >> 4`, and selected-key sensor readout;
+    4-switch body multi-select editor with recalibration warning; auto-calibration
+    toggle; 81-key ADC calibration bounds table; and offline calibration guide)
   - Clear, localized error banners with actionable troubleshooting hints.
 
-## Future Write Architecture (Phase 6+)
+## Future Write Architecture (Phase 7+)
 
-1. Phase 6 adds continuous ~25 Hz Key Tester live travel depth streaming, fixed
-   switch-body selection, and gated manual/auto calibration controls.
-2. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
-   `0xFE` calibration write, `0xFC` DFU) remain explicitly gated behind future
-   hardware verification and double-confirmation dialogs. Active firmware
-   flashing remains out of scope for initial releases.
+1. Destructive or high-risk operations (`0xFE` manual calibration writes to
+   `top_value`/`bot_value`, `0xEE` profile reset, `0xEF` factory recovery,
+   `0xFF` reboot, `0xFC` DFU) remain explicitly gated behind separate user
+   consent, hardware verification, and double-confirmation dialogs. Active
+   firmware flashing remains out of scope for initial releases.

@@ -131,6 +131,16 @@ impl SwitchType {
         }
     }
 
+    pub fn to_raw(self) -> Option<u16> {
+        match self {
+            Self::RgbMagneto => Some(0),
+            Self::Magneto => Some(1),
+            Self::CiYuPro => Some(2),
+            Self::TianWangGaming => Some(3),
+            Self::Unknown(_) => None,
+        }
+    }
+
     /// Returns the documented total switch travel in micrometers when known.
     pub fn travel_um(self) -> Option<u16> {
         match self {
@@ -311,12 +321,25 @@ pub struct CalibrationConfig {
     pub bottom_adc: Vec<u16>,
 }
 
-/// Decoded 1001-byte `0xFD` live telemetry frame (81 keys).
+/// Static descriptor for one of the four fixed Rainy 75 RT magnetic switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchPresetInfo {
+    pub raw_id: u16,
+    pub switch_type: SwitchType,
+    pub name: &'static str,
+    pub travel_um: u16,
+    pub color: RgbColor,
+}
+
+/// Decoded `0xFD` live telemetry frame (1001-byte raw+height or 979-byte averaged raw).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryFrame {
     pub raw_adc: Vec<u16>,
     pub heights_um: Vec<u16>,
+    #[serde(default)]
+    pub averaged: bool,
 }
 
 /// Combined device identity and firmware version returned after connecting.

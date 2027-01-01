@@ -5,24 +5,25 @@ Research status: `Confirmed`, `Documented`, `Inferred`, or `Unknown` (see
 protocol is involved, `Not applicable` for pure UI/static features, or
 `Documented (absent)` for features confirmed not to exist for this model.
 
-Implementation and test columns reflect the verified state after Phase 5 on
-Linux (HID transport, protocol codec, confirmed `0x03` RAM writes with readback
-verification, confirmed `0x02` Save to flash, confirmed `0xC0` profile
-switching with unsaved-change guard, profile renaming and profile 3/4 toggles,
-selective open schema v2 JSON export and firmware-validated import with
-automatic pre-import backup, Main/Fn keymap editing, global + per-key RGB
-editing, full 8-region Hall-effect performance editing with clean-room game
-presets, SOCD overrides and quick setup, and Combo/DKS 48-byte slot editing
-across `rainy75rt-core`, `rainy75rt-cli`, `src-tauri`, and the Svelte 5 UI).
-Continuous Key Tester streaming, switch body/calibration writes, resets, and
-firmware updates remain intentionally unimplemented until Phases 6–7.
+Implementation and test columns reflect the verified state after Phase 6
+(non-destructive scope) on Linux: HID transport, protocol codec, confirmed
+`0x03` writes with readback verification, `0x02` Save, `0xC0` profile switching
+with unsaved-changes guard, profile rename and 3/4 toggles, selective schema v2
+JSON export and firmware-checked import with auto pre-import backup, Main/Fn
+keymap editing, global + per-key RGB editing, full 8-region Hall-effect
+performance editing with clean-room presets, SOCD/Combo/DKS editing, live
+~25 Hz Key Tester streaming (1001-byte + 979-byte decoder), fixed 4-switch body
+editing, auto-calibration toggle, ADC calibration bounds inspector, and offline
+calibration guide across `rainy75rt-core`, `rainy75rt-cli`, `src-tauri`, and
+the Svelte 5 UI. Manual `0xFE` calibration writes, resets, reboot, and firmware
+updates remain intentionally gated until separately authorized.
 
 | Feature ID | Feature                                                    | Research status | Protocol status     | Implementation status                 | Test status                    |
 | ---------- | ---------------------------------------------------------- | --------------- | ------------------- | ------------------------------------- | ------------------------------ |
 | F-CONN-01  | Device discovery & HID filtering                           | Documented      | Confirmed           | Implemented (native HID)              | Tested (Linux hardware)        |
 | F-CONN-02  | HID open & report parameters (ID 0, size 1024)             | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
 | F-CONN-03  | Device status check & sleep/error notice                   | Documented      | Not applicable      | Not applicable                        | Not applicable                 |
-| F-CONN-04  | Heartbeat keepalive & telemetry trigger                    | Confirmed       | Confirmed           | Partial (single-frame sample)         | Tested (mock + Linux hardware) |
+| F-CONN-04  | Heartbeat keepalive & telemetry trigger                    | Confirmed       | Confirmed           | Implemented (1 Hz keepalive stream)   | Tested (mock + Linux hardware) |
 | F-CONN-05  | Disconnect / reconnect handling                            | Documented      | Confirmed           | Implemented (disconnect detection)    | Tested (mock)                  |
 | F-CONN-06  | Command queue, timeout, retry                              | Documented      | Confirmed           | Implemented (serialized + demux)      | Tested (mock)                  |
 | F-CONN-07  | Exit device / close HID                                    | Documented      | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
@@ -72,23 +73,23 @@ firmware updates remain intentionally unimplemented until Phases 6–7.
 | F-HE-13    | Performance write/readback verification                    | Confirmed       | Confirmed           | Implemented (mandatory 8-region)      | Tested (mock + Linux hardware) |
 | F-HE-14    | Per-key performance overlays                               | Documented      | Not applicable      | Implemented (N/RT/PRO canvas badges)  | Verified (svelte-check/build)  |
 | F-HE-15    | Multi-key performance editing                              | Documented      | Not applicable      | Implemented (multi-select + presets)  | Tested (mock + Linux hardware) |
-| F-SW-01    | Fixed switch body per-key selection                        | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-SW-02    | Max 4 switch types limit                                   | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-SW-03    | Switch replacement warnings                                | Documented      | Not applicable      | Not started                           | Not tested                     |
+| F-SW-01    | Fixed switch body per-key selection                        | Confirmed       | Confirmed           | Implemented (4 fixed switches, 162 B) | Tested (mock + Linux hardware) |
+| F-SW-02    | Max 4 switch types limit                                   | Documented      | Confirmed           | Implemented (enforced in core)        | Tested (mock)                  |
+| F-SW-03    | Switch replacement warnings                                | Documented      | Not applicable      | Implemented (UI confirmation + CLI)   | Verified (svelte-check/build)  |
 | F-SW-04    | Custom switch profiles & body import                       | Documented      | Documented (absent) | Not applicable (absent on RT)         | Not applicable                 |
-| F-CAL-01   | Manual per-key calibration                                 | Documented      | Documented          | Not started                           | Not tested                     |
+| F-CAL-01   | Manual per-key calibration                                 | Documented      | Documented          | Gated (awaiting 0xFE consent)         | Not tested                     |
 | F-CAL-02   | Calibration top/bottom values storage                      | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-CAL-03   | Calibration direction/threshold algorithm                  | Documented      | Documented          | Not started                           | Not tested                     |
-| F-CAL-04   | Calibration save flow                                      | Documented      | Documented          | Not started                           | Not tested                     |
-| F-CAL-05   | Auto-calibration toggle                                    | Confirmed       | Confirmed           | Read-only implemented                 | Tested (mock + Linux hardware) |
-| F-CAL-06   | Calibration UI workflow & tips                             | Documented      | Not applicable      | Not started                           | Not tested                     |
-| F-CAL-07   | Offline calibration mode                                   | Documented      | Documented          | Not started                           | Not tested                     |
-| F-CAL-08   | Calibration raw display                                    | Confirmed       | Confirmed           | Read-only ADC bounds displayed        | Tested (Linux hardware)        |
-| F-DIAG-01  | Key tester mode                                            | Confirmed       | Confirmed           | Partial (CLI `--telemetry`)           | Tested (mock + Linux hardware) |
-| F-DIAG-02  | Live key travel depth display                              | Confirmed       | Confirmed           | Partial (CLI `--telemetry`)           | Tested (mock + Linux hardware) |
-| F-DIAG-03  | Raw ADC telemetry stream (0xFD 1001)                       | Confirmed       | Confirmed           | Partial (single-frame decoder)        | Tested (mock + Linux hardware) |
-| F-DIAG-04  | Averaged telemetry frames (0xFD 979)                       | Documented      | Documented          | Not started                           | Not tested                     |
-| F-DIAG-05  | Selected-key height event                                  | Documented      | Not applicable      | Not started                           | Not tested                     |
+| F-CAL-03   | Calibration direction/threshold algorithm                  | Documented      | Documented          | Gated (awaiting 0xFE consent)         | Not tested                     |
+| F-CAL-04   | Calibration save flow                                      | Documented      | Documented          | Gated (awaiting 0xFE consent)         | Not tested                     |
+| F-CAL-05   | Auto-calibration toggle                                    | Confirmed       | Confirmed           | Implemented (`0x80080B89` + opt save) | Tested (mock + Linux hardware) |
+| F-CAL-06   | Calibration UI workflow & tips                             | Documented      | Not applicable      | Partial (bounds, auto, offline guide) | Verified (svelte-check/build)  |
+| F-CAL-07   | Offline calibration mode                                   | Documented      | Documented          | Documented in-app guide (`C`/`F+N+S`) | Verified (svelte-check/build)  |
+| F-CAL-08   | Calibration raw display                                    | Confirmed       | Confirmed           | Implemented (81-key ADC & span table) | Tested (Linux hardware)        |
+| F-DIAG-01  | Key tester mode                                            | Confirmed       | Confirmed           | Implemented (live ~25 Hz Tauri + CLI) | Tested (mock + Linux hardware) |
+| F-DIAG-02  | Live key travel depth display                              | Confirmed       | Confirmed           | Implemented (bar, mm, %, raw >> 4)    | Tested (mock + Linux hardware) |
+| F-DIAG-03  | Raw ADC telemetry stream (0xFD 1001)                       | Confirmed       | Confirmed           | Implemented (continuous stream)       | Tested (mock + Linux hardware) |
+| F-DIAG-04  | Averaged telemetry frames (0xFD 979)                       | Documented      | Documented          | Implemented (6-sample average decode) | Tested (mock)                  |
+| F-DIAG-05  | Selected-key height event                                  | Documented      | Not applicable      | Implemented (selected key readout)    | Verified (svelte-check/build)  |
 | F-RGB-01   | Master lighting switch                                     | Confirmed       | Confirmed           | Implemented                           | Tested (mock + Linux hardware) |
 | F-RGB-02   | Brightness (V)                                             | Confirmed       | Confirmed           | Implemented (0–40 bounds)             | Tested (mock + Linux hardware) |
 | F-RGB-03   | Dynamic effect selection                                   | Confirmed       | Confirmed           | Implemented (20 RT presets)           | Tested (mock + Linux hardware) |

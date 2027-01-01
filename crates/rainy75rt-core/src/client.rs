@@ -31,13 +31,13 @@ use crate::protocol::memory::{
     decode_advanced_key_slot, decode_calibration_config, decode_firmware_version,
     decode_keymap_config, decode_lighting_config, decode_performance_config, decode_profile_state,
     decode_switch_bodies, encode_combo_slot_parts, encode_dks_slot, encode_dynamic_effect_option,
-    encode_per_key_lighting, encode_performance_regions, encode_profile_name, key_slot_address,
-    profile_enable_address, profile_name_address, socd_slot_address, validate_brightness,
-    validate_normal_ordering, validate_sleep_timeout,
+    encode_per_key_lighting, encode_performance_regions, encode_profile_name, encode_switch_bodies,
+    key_slot_address, profile_enable_address, profile_name_address, socd_slot_address,
+    validate_brightness, validate_normal_ordering, validate_sleep_timeout,
 };
 use crate::protocol::{
     KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W, PRODUCT_ID,
-    PROFILE_COUNT, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
+    PROFILE_COUNT, REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, VENDOR_ID,
 };
 use crate::transport::{HidTransport, HidapiTransport};
 
@@ -49,6 +49,9 @@ pub struct ClientConfig {
     pub save_settle_delay: Duration,
     pub profile_switch_timeout: Duration,
     pub telemetry_timeout: Duration,
+    pub close_settle_delay: Duration,
+    pub telemetry_drain_idle: Duration,
+    pub telemetry_drain_max: Duration,
     pub max_attempts: u8,
     pub retry_delay: Duration,
 }
@@ -61,6 +64,9 @@ impl Default for ClientConfig {
             save_settle_delay: Duration::from_millis(250),
             profile_switch_timeout: Duration::from_millis(1000),
             telemetry_timeout: Duration::from_millis(500),
+            close_settle_delay: Duration::from_millis(80),
+            telemetry_drain_idle: Duration::from_millis(120),
+            telemetry_drain_max: Duration::from_millis(2500),
             max_attempts: 3,
             retry_delay: Duration::from_millis(50),
         }
@@ -72,6 +78,8 @@ pub struct Rainy75RtClient<T: HidTransport> {
     transport: T,
     config: ClientConfig,
     connected: bool,
+    last_io_at: Option<Instant>,
+    last_heartbeat_at: Option<Instant>,
 }
 
 impl Rainy75RtClient<HidapiTransport> {
@@ -89,6 +97,8 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             transport,
             config,
             connected: true,
+            last_io_at: None,
+            last_heartbeat_at: None,
         }
     }
 
@@ -97,11 +107,70 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         self.connected
     }
 
-    /// Closes the underlying HID handle and marks the client disconnected.
+    #[cfg(test)]
+    pub(crate) fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    /// Drains any in-flight telemetry burst or post-command settle window, then closes the HID handle.
     pub fn disconnect(&mut self) {
+        if !self.connected {
+            return;
+        }
+        self.drain_before_close();
+        self.close_immediately();
+    }
+
+    fn close_immediately(&mut self) {
         if self.connected {
             self.transport.close();
             self.connected = false;
+        }
+    }
+
+    fn write_report_tracked(&mut self, report: &[u8; REPORT_SIZE]) -> Result<(), Error> {
+        self.transport
+            .write_report(report)
+            .map_err(|err| self.handle_transport_error(err))?;
+        self.last_io_at = Some(Instant::now());
+        Ok(())
+    }
+
+    fn drain_before_close(&mut self) {
+        // Firmware v0.0.43 soft-resets USB on Linux if hidraw closes while a 50-frame 0xFD
+        // burst is active or within ~50 ms of the last HID transaction.
+        if let Some(hb_at) = self.last_heartbeat_at
+            && !self.config.telemetry_drain_idle.is_zero()
+            && !self.config.telemetry_drain_max.is_zero()
+            && hb_at.elapsed() < self.config.telemetry_drain_max
+        {
+            let deadline = Instant::now() + self.config.telemetry_drain_max;
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining.is_zero() {
+                    break;
+                }
+                let wait = remaining.min(self.config.telemetry_drain_idle);
+                match self.transport.read_report_timeout(wait) {
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            return;
+        }
+
+        if let Some(io_at) = self.last_io_at
+            && !self.config.close_settle_delay.is_zero()
+        {
+            let deadline = io_at + self.config.close_settle_delay;
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining.is_zero() {
+                    break;
+                }
+                match self.transport.read_report_timeout(remaining) {
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => break,
+                }
+            }
         }
     }
 
@@ -121,9 +190,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         let mut last_error: Option<Error> = None;
 
         for attempt in 0..attempts {
-            if let Err(err) = self.transport.write_report(&request) {
-                return Err(self.handle_transport_error(err));
-            }
+            self.write_report_tracked(&request)?;
 
             let deadline = Instant::now() + self.config.read_timeout;
             loop {
@@ -155,6 +222,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
                         ..
                     }) => {
                         if resp_addr == address && payload.len() == usize::from(length) {
+                            self.last_io_at = Some(Instant::now());
                             return Ok(payload);
                         }
                         tracing::debug!(
@@ -211,9 +279,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         let mut last_error: Option<Error> = None;
 
         for attempt in 0..attempts {
-            if let Err(err) = self.transport.write_report(&request) {
-                return Err(self.handle_transport_error(err));
-            }
+            self.write_report_tracked(&request)?;
 
             let deadline = Instant::now() + self.config.write_timeout;
             loop {
@@ -239,7 +305,10 @@ impl<T: HidTransport> Rainy75RtClient<T> {
                 };
 
                 match decode_input_report(&raw_report) {
-                    Ok(InboundFrame::WriteAck) => return Ok(()),
+                    Ok(InboundFrame::WriteAck) => {
+                        self.last_io_at = Some(Instant::now());
+                        return Ok(());
+                    }
                     Ok(InboundFrame::Telemetry(_)) | Ok(InboundFrame::ConfigChanged { .. }) => {
                         continue;
                     }
@@ -292,9 +361,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         // Firmware v0.0.43 commits silently without an ack frame, so send 0x02 once to avoid
         // redundant flash writes, wait for commit settling, then confirm responsiveness.
         let request = encode_save_request();
-        if let Err(err) = self.transport.write_report(&request) {
-            return Err(self.handle_transport_error(err));
-        }
+        self.write_report_tracked(&request)?;
 
         if !self.config.save_settle_delay.is_zero() {
             let deadline = Instant::now() + self.config.save_settle_delay;
@@ -387,9 +454,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         }
 
         let request = encode_profile_switch_request(profile_index)?;
-        if let Err(err) = self.transport.write_report(&request) {
-            return Err(self.handle_transport_error(err));
-        }
+        self.write_report_tracked(&request)?;
 
         // Hardware v0.0.43 echoes [BE C0 06 00 <profile_index> ED] ~219 ms after switching banks.
         let deadline = Instant::now() + self.config.profile_switch_timeout;
@@ -764,6 +829,39 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         decode_switch_bodies(&raw)
     }
 
+    /// Assigns one of the four fixed magnetic switch types to selected keys with 162-byte readback verify.
+    pub fn set_switch_bodies(
+        &mut self,
+        key_indices: &[u8],
+        switch_type: SwitchType,
+    ) -> Result<Vec<SwitchType>, Error> {
+        if key_indices.is_empty() {
+            return Err(Error::InvalidParameter(
+                "select at least one key to update switch type".to_owned(),
+            ));
+        }
+        if switch_type.to_raw().is_none() {
+            return Err(Error::InvalidParameter(format!(
+                "unsupported switch type {switch_type:?}"
+            )));
+        }
+        for &idx in key_indices {
+            if usize::from(idx) >= KEY_COUNT {
+                return Err(Error::InvalidParameter(format!(
+                    "key index {idx} out of range 0..{KEY_COUNT}"
+                )));
+            }
+        }
+
+        let mut switches = self.read_switch_bodies()?;
+        for &idx in key_indices {
+            switches[usize::from(idx)] = switch_type;
+        }
+        let encoded = encode_switch_bodies(&switches)?;
+        self.write_and_verify(REGION_KEY_BODY.address, &encoded)?;
+        self.read_switch_bodies()
+    }
+
     /// Reads global backlight, dynamic effect, tactile light, and per-key LED config.
     pub fn read_lighting_config(&mut self) -> Result<LightingConfig, Error> {
         let rgb = self.read_region(REGION_KEY_RGB)?;
@@ -1088,6 +1186,19 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         decode_calibration_config(&auto, &top, &bottom)
     }
 
+    /// Toggles firmware auto-calibration (`0x80080B89`) with readback verification and optional flash save.
+    pub fn set_auto_calibration(
+        &mut self,
+        enabled: bool,
+        save: bool,
+    ) -> Result<CalibrationConfig, Error> {
+        self.write_and_verify(REGION_AUTO_CALIB_ENABLE.address, &[u8::from(enabled)])?;
+        if save {
+            self.save_to_flash()?;
+        }
+        self.read_calibration_config()
+    }
+
     /// Reads the complete confirmed configuration snapshot in sequence.
     pub fn read_full_snapshot(&mut self) -> Result<DeviceSnapshot, Error> {
         let firmware = self.read_firmware_version()?;
@@ -1109,6 +1220,50 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         })
     }
 
+    /// Sends one heartbeat (`0x00`) to trigger or extend a 50-frame `0xFD` telemetry burst.
+    pub fn send_heartbeat(&mut self) -> Result<(), Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+        let hb = encode_heartbeat_request();
+        self.write_report_tracked(&hb)?;
+        self.last_heartbeat_at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Waits up to `timeout` for the next validated `0xFD` telemetry frame without blocking long.
+    pub fn poll_telemetry_frame(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<TelemetryFrame>, Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+
+            let raw_report = match self.transport.read_report_timeout(remaining) {
+                Ok(Some(buf)) => buf,
+                Ok(None) => return Ok(None),
+                Err(err) => return Err(self.handle_transport_error(err)),
+            };
+
+            match decode_input_report(&raw_report) {
+                Ok(InboundFrame::Telemetry(frame)) => return Ok(Some(frame)),
+                Ok(_) => continue,
+                Err(err) => {
+                    tracing::debug!(error = %err, "Ignoring invalid frame while polling telemetry");
+                    continue;
+                }
+            }
+        }
+    }
+
     /// Sends heartbeat (`0x00`) with retries and returns the first validated `0xFD` telemetry frame.
     pub fn sample_telemetry(&mut self) -> Result<TelemetryFrame, Error> {
         if !self.connected {
@@ -1120,9 +1275,8 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         let mut last_error: Option<Error> = None;
 
         for attempt in 0..attempts {
-            if let Err(err) = self.transport.write_report(&hb) {
-                return Err(self.handle_transport_error(err));
-            }
+            self.write_report_tracked(&hb)?;
+            self.last_heartbeat_at = Some(Instant::now());
 
             let deadline = Instant::now() + self.config.telemetry_timeout;
             loop {
@@ -1173,8 +1327,14 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             err,
             TransportError::Disconnected(_) | TransportError::Closed
         ) {
-            self.disconnect();
+            self.close_immediately();
         }
         Error::from(err)
+    }
+}
+
+impl<T: HidTransport> Drop for Rainy75RtClient<T> {
+    fn drop(&mut self) {
+        self.disconnect();
     }
 }

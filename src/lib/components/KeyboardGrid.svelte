@@ -5,14 +5,26 @@
     KeyLayer,
     KeyRgb,
     PerformanceConfig,
+    SwitchPresetInfo,
+    SwitchType,
+    TelemetryFrame,
   } from "$lib/types.js";
 
   interface Props {
     keys: KeyEntry[];
-    mode: "keymap" | "lighting" | "performance" | "advanced";
+    mode:
+      | "keymap"
+      | "lighting"
+      | "performance"
+      | "advanced"
+      | "tester"
+      | "switches";
     layer?: KeyLayer;
     perKeyRgb?: KeyRgb[];
     performance?: PerformanceConfig;
+    switches?: SwitchType[];
+    switchPresets?: SwitchPresetInfo[];
+    telemetry?: TelemetryFrame | null;
     selectedIndices: number[];
     onSelect: (index: number) => void;
     onClear?: (index: number) => void;
@@ -24,6 +36,9 @@
     layer = "main",
     perKeyRgb = [],
     performance,
+    switches = [],
+    switchPresets = [],
+    telemetry = null,
     selectedIndices,
     onSelect,
     onClear,
@@ -40,6 +55,51 @@
 
   function formatMmShort(um: number): string {
     return (um / 1000).toFixed(2);
+  }
+
+  function switchTravelUm(sw: SwitchType | undefined): number {
+    if (!sw) return 3375;
+    const match = switchPresets.find((p) => p.switchType.kind === sw.kind);
+    return match?.travelUm ?? 3375;
+  }
+
+  function switchOverlay(
+    sw: SwitchType | undefined,
+  ): { short: string; colorHex: string } | null {
+    if (!sw) return null;
+    const preset = switchPresets.find((p) => p.switchType.kind === sw.kind);
+    const short =
+      sw.kind === "rgbMagneto"
+        ? "RGBM"
+        : sw.kind === "magneto"
+          ? "MAG"
+          : sw.kind === "ciYuPro"
+            ? "CIYU"
+            : sw.kind === "tianWangGaming"
+              ? "TW"
+              : "?";
+    return {
+      short,
+      colorHex: preset ? rgbToHex(preset.color) : "#888888",
+    };
+  }
+
+  function travelPercent(heightUm: number, maxTravelUm: number): number {
+    if (heightUm <= 0 || maxTravelUm <= 0) return 0;
+    if (heightUm > maxTravelUm - 3) return 100;
+    return Math.min(100, Math.ceil((heightUm * 100) / maxTravelUm));
+  }
+
+  function testerOverlay(
+    index: number,
+  ): { pct: number; rawShifted: number } | null {
+    if (!telemetry) return null;
+    const raw = telemetry.rawAdc[index] ?? 0;
+    const height = telemetry.heightsUm[index] ?? 0;
+    const pct = telemetry.averaged
+      ? 0
+      : travelPercent(height, switchTravelUm(switches[index]));
+    return { pct, rawShifted: raw >> 4 };
   }
 
   function perfOverlay(index: number): {
@@ -95,7 +155,20 @@
           mode === "keymap" && layer === "fn" && Boolean(entry?.fnFixed);
         const perf = mode === "performance" ? perfOverlay(slot.index) : null;
         const adv = mode === "advanced" ? advancedBadge(entry) : null;
-        return { slot, entry, rgb, isSelected, isFixedFn, perf, adv };
+        const sw =
+          mode === "switches" ? switchOverlay(switches[slot.index]) : null;
+        const live = mode === "tester" ? testerOverlay(slot.index) : null;
+        return {
+          slot,
+          entry,
+          rgb,
+          isSelected,
+          isFixedFn,
+          perf,
+          adv,
+          sw,
+          live,
+        };
       }),
     ),
   );
@@ -115,7 +188,7 @@
           <button
             type="button"
             style={`flex: ${cell.slot.widthU} 1 0%;`}
-            class={`relative flex h-12 min-w-0 flex-col items-center justify-center rounded border px-1 text-center transition-colors ${
+            class={`relative flex h-12 min-w-0 flex-col items-center justify-center overflow-hidden rounded border px-1 text-center transition-colors ${
               cell.isSelected
                 ? "border-primary bg-primary/15 ring-1 ring-primary"
                 : "border-border bg-background hover:bg-accent"
@@ -126,16 +199,25 @@
               ? `#${cell.entry.index} Main: ${cell.entry.mainLabel} | Fn: ${cell.entry.fnLabel}`
               : `#${cell.slot.index}`}
           >
+            {#if mode === "tester" && cell.live && cell.live.pct > 0}
+              <span
+                class="pointer-events-none absolute inset-x-0 bottom-0 bg-emerald-500/25"
+                style={`height: ${cell.live.pct}%;`}
+              ></span>
+            {/if}
+
             <span
-              class="max-w-full truncate font-mono text-[11px] leading-tight font-medium"
+              class="relative max-w-full truncate font-mono text-[11px] leading-tight font-medium"
             >
               {cell.entry ? keyLabel(cell.entry) : cell.slot.index}
             </span>
 
             {#if mode === "keymap" && cell.isFixedFn}
-              <span class="text-[9px] text-muted-foreground">LOCK</span>
+              <span class="relative text-[9px] text-muted-foreground">
+                LOCK
+              </span>
             {:else if mode === "lighting" && cell.rgb}
-              <span class="mt-0.5 flex items-center gap-1">
+              <span class="relative mt-0.5 flex items-center gap-1">
                 <span
                   class="inline-block size-2.5 rounded-full border border-border"
                   style={`background-color: ${rgbToHex(cell.rgb.color)};`}
@@ -146,7 +228,7 @@
               </span>
             {:else if mode === "performance" && cell.perf}
               <span
-                class={`max-w-full truncate font-mono text-[9px] ${
+                class={`relative max-w-full truncate font-mono text-[9px] ${
                   cell.perf.accent
                     ? "font-semibold text-primary"
                     : "text-muted-foreground"
@@ -157,12 +239,26 @@
               </span>
             {:else if mode === "advanced" && cell.adv}
               <span
-                class="max-w-full truncate font-mono text-[9px] font-semibold text-primary"
+                class="relative max-w-full truncate font-mono text-[9px] font-semibold text-primary"
               >
                 {cell.adv}
               </span>
+            {:else if mode === "switches" && cell.sw}
+              <span class="relative mt-0.5 flex items-center gap-1">
+                <span
+                  class="inline-block size-2 rounded-full border border-border"
+                  style={`background-color: ${cell.sw.colorHex};`}
+                ></span>
+                <span class="font-mono text-[9px] text-muted-foreground">
+                  {cell.sw.short}
+                </span>
+              </span>
+            {:else if mode === "tester" && cell.live}
+              <span class="relative font-mono text-[9px] text-muted-foreground">
+                {cell.live.pct}% · {cell.live.rawShifted}
+              </span>
             {:else}
-              <span class="font-mono text-[9px] text-muted-foreground">
+              <span class="relative font-mono text-[9px] text-muted-foreground">
                 {cell.slot.index}
               </span>
             {/if}

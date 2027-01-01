@@ -26,9 +26,9 @@ custom switch profiles or body-import features.
   seating, and recommends disconnecting USB before physically changing
   switches.
 - Write: `writeKeyBodyData` encodes 81 uint16 values (162 bytes), writes to
-  `0x80070144`, then reads 162 bytes back and verifies equality. Toast
-  success “修改成功” or failure “Modification Failed”. Persistence: RAM until
-  Save.
+  `0x80070144`, then reads 162 bytes back and verifies equality (**Confirmed**
+  on firmware v0.0.43 in Phase 6). Toast success “修改成功” or failure
+  “Modification Failed”. Persistence: RAM until Save.
 - Switches are used for:
   - `height_max_num` in Key Tester percentage display (F-DIAG-02),
   - factory calibration/height conversion in firmware.
@@ -101,8 +101,9 @@ Live reads (Confirmed):
 
 - Toggle 自动校准 in the calibration tab.
 - Calls `openAutoCalibration({value})`: writes `[1]` or `[0]` to
-  `auto_calib_enable` (`0x80080B89`), waits 100 ms, then immediately calls
-  Save (`0x02`). Toggle debounced 500 ms. Success toast “设置成功”.
+  `auto_calib_enable` (`0x80080B89`, **Confirmed** on firmware v0.0.43 in
+  Phase 6), waits 100 ms, then immediately calls Save (`0x02`). Toggle
+  debounced 500 ms. Success toast “设置成功”.
 - Tip text: firmware continuously optimizes calibration during use, but manual
   calibration is still required.
 - Live device has it enabled.

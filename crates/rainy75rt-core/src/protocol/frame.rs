@@ -5,7 +5,7 @@ use crate::protocol::{
     CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD,
     MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT,
     OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE,
-    SHORT_ACK_LEN, TELEMETRY_1001_LEN,
+    SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -201,12 +201,30 @@ fn decode_read_response(report: &[u8], opcode: u8, plen: usize) -> Result<Inboun
 }
 
 fn decode_telemetry_frame(report: &[u8], plen: usize) -> Result<InboundFrame, Error> {
-    if plen != TELEMETRY_1001_LEN {
+    if plen != TELEMETRY_1001_LEN && plen != TELEMETRY_979_LEN {
         return Err(Error::InvalidFrame(format!(
-            "unsupported telemetry frame length {plen}, expected {TELEMETRY_1001_LEN}"
+            "unsupported telemetry frame length {plen}, expected {TELEMETRY_1001_LEN} or {TELEMETRY_979_LEN}"
         )));
     }
     verify_frame_crc_and_end(report, plen)?;
+
+    if plen == TELEMETRY_979_LEN {
+        // 979-byte frame holds 6 consecutive 81-key u16 LE samples averaged per key.
+        let mut raw_adc = Vec::with_capacity(KEY_COUNT);
+        for key in 0..KEY_COUNT {
+            let mut sum: u32 = 0;
+            for sample in 0..6 {
+                let off = 4 + (sample * KEY_COUNT + key) * 2;
+                sum += u32::from(u16::from_le_bytes([report[off], report[off + 1]]));
+            }
+            raw_adc.push((sum / 6) as u16);
+        }
+        return Ok(InboundFrame::Telemetry(TelemetryFrame {
+            raw_adc,
+            heights_um: Vec::new(),
+            averaged: true,
+        }));
+    }
 
     let mut raw_adc = Vec::with_capacity(KEY_COUNT);
     let mut heights_um = Vec::with_capacity(KEY_COUNT);
@@ -223,6 +241,7 @@ fn decode_telemetry_frame(report: &[u8], plen: usize) -> Result<InboundFrame, Er
     Ok(InboundFrame::Telemetry(TelemetryFrame {
         raw_adc,
         heights_um,
+        averaged: false,
     }))
 }
 

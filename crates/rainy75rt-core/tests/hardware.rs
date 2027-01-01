@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use rainy75rt_core::{
     BackupRestoreScope, BindMode, ComboKeyConfig, DksActionInput, DksKeyConfig, DksTriggerMode,
     KEY_COUNT, KEYCODE_EMPTY, KeyLayer, KeyMode, LedMode, LightingGlobalUpdate, PRODUCT_ID,
     PROFILE_COUNT, PerKeyLightingUpdate, PerformanceUpdate, Rainy75RtClient, RgbColor,
-    SocdQuickPair, USAGE_ID, USAGE_PAGE, VENDOR_ID, enumerate_devices,
+    SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID, enumerate_devices,
 };
 
 /// Connected Rainy 75 RT passes reversible RAM write round-trips for keymap, RGB, Hall-effect, SOCD, Combo, and DKS.
@@ -303,11 +305,74 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
     assert_eq!(final_profiles.profiles[2].name, orig_slot2_name);
     assert_eq!(final_profiles.config3_enabled, orig_slot2_enabled);
 
-    let telemetry = client
+    // 8. Reversible switch body (key 0) and auto-calibration toggle (RAM only, no flash save).
+    let orig_sw0 = orig_snapshot.switches[0];
+    let test_sw0 = if orig_sw0 == SwitchType::CiYuPro {
+        SwitchType::Magneto
+    } else {
+        SwitchType::CiYuPro
+    };
+    let orig_auto_calib = orig_snapshot.calibration.auto_calibration_enabled;
+
+    let sw_calib_probe = (|| -> Result<(), String> {
+        let updated_sw = client
+            .set_switch_bodies(&[0], test_sw0)
+            .map_err(|err| format!("switch body write failed: {err}"))?;
+        if updated_sw[0] != test_sw0 {
+            return Err("switch body readback mismatch on key 0".to_owned());
+        }
+
+        let toggled_calib = client
+            .set_auto_calibration(!orig_auto_calib, false)
+            .map_err(|err| format!("auto-calibration toggle failed: {err}"))?;
+        if toggled_calib.auto_calibration_enabled == orig_auto_calib {
+            return Err("auto-calibration readback mismatch".to_owned());
+        }
+        Ok(())
+    })();
+
+    let restore_sw = client.set_switch_bodies(&[0], orig_sw0);
+    let restore_calib = client.set_auto_calibration(orig_auto_calib, false);
+
+    if let Err(err) = sw_calib_probe {
+        panic!(
+            "reversible switch/calib probe failed (sw={:?}, calib={:?}): {err}",
+            restore_sw.as_ref().map(|s| s[0]),
+            restore_calib.as_ref().map(|c| c.auto_calibration_enabled),
+        );
+    }
+    assert_eq!(restore_sw.expect("failed to restore switch 0")[0], orig_sw0);
+    assert_eq!(
+        restore_calib
+            .expect("failed to restore auto-calibration")
+            .auto_calibration_enabled,
+        orig_auto_calib
+    );
+
+    // 9. Multi-frame Key Tester streaming (~25 Hz heartbeat burst).
+    let first_frame = client
         .sample_telemetry()
-        .expect("failed to read heartbeat telemetry frame");
-    assert_eq!(telemetry.raw_adc.len(), KEY_COUNT);
-    assert_eq!(telemetry.heights_um.len(), KEY_COUNT);
+        .expect("failed to read initial heartbeat telemetry frame");
+    assert_eq!(first_frame.raw_adc.len(), KEY_COUNT);
+    assert_eq!(first_frame.heights_um.len(), KEY_COUNT);
+
+    let mut streamed = 1usize;
+    for _ in 0..8 {
+        if let Some(frame) = client
+            .poll_telemetry_frame(Duration::from_millis(80))
+            .expect("telemetry poll failed")
+        {
+            assert_eq!(frame.raw_adc.len(), KEY_COUNT);
+            streamed += 1;
+            if streamed >= 5 {
+                break;
+            }
+        }
+    }
+    assert!(
+        streamed >= 5,
+        "expected >= 5 streamed telemetry frames from 0x00 burst, got {streamed}"
+    );
 
     client.disconnect();
     assert!(!client.is_connected());

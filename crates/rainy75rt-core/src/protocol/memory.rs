@@ -1,19 +1,21 @@
+use std::collections::BTreeSet;
+
 use crate::error::Error;
 use crate::keycodes::{is_supported_keycode, keycode_label};
 use crate::model::{
     AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DksAction, DksKeyConfig,
     DksTriggerMode, DynamicEffect, DynamicEffectPreset, FirmwareVersion, GamePresetInfo, KeyEntry,
     KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig, PerformanceConfig,
-    ProfileSlot, ProfileState, RgbColor, SwitchType,
+    ProfileSlot, ProfileState, RgbColor, SwitchPresetInfo, SwitchType,
 };
 use crate::protocol::{
     ADVANCED_ACTION_COUNT, BRIGHTNESS_MAX, DKS_BAND_COUNT, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
     DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TIME_TICK_MULTIPLIER, DKS_TOP_MAX_UM,
     DKS_TOP_MIN_UM, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE,
-    LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM, NORMAL_TRAVEL_MAX_UM,
-    NORMAL_TRAVEL_MIN_UM, PROFILE_COUNT, PROFILE_NAME_MAX_CHARS, PROFILE_NAME_SLOT_BYTES,
-    RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM, RT_SENSITIVITY_MAX_UM,
-    RT_SENSITIVITY_MIN_UM, SOCD_INDEX_A, SOCD_INDEX_D,
+    LED_COUNT, MAX_DISTINCT_SWITCH_TYPES, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM,
+    NORMAL_TRAVEL_MAX_UM, NORMAL_TRAVEL_MIN_UM, PROFILE_COUNT, PROFILE_NAME_MAX_CHARS,
+    PROFILE_NAME_SLOT_BYTES, RT_DEAD_ZONE_MAX_UM, RT_PRO_INITIAL_MAX_UM, RT_PRO_INITIAL_MIN_UM,
+    RT_SENSITIVITY_MAX_UM, RT_SENSITIVITY_MIN_UM, SOCD_INDEX_A, SOCD_INDEX_D,
 };
 
 /// Descriptor for a confirmed memory region on Rainy 75 RT.
@@ -1005,6 +1007,101 @@ pub fn decode_i16_keys(name: &str, bytes: &[u8]) -> Result<Vec<i16>, Error> {
         .iter()
         .map(|&chunk| i16::from_le_bytes(chunk))
         .collect())
+}
+
+/// Fixed four magnetic switch types supported by Rainy 75 RT (`switchSettingType = 0`).
+pub const FIXED_SWITCH_PRESETS: &[SwitchPresetInfo] = &[
+    SwitchPresetInfo {
+        raw_id: 0,
+        switch_type: SwitchType::RgbMagneto,
+        name: "RGB Magneto (TTC KOM RGB)",
+        travel_um: 3375,
+        color: RgbColor {
+            r: 189,
+            g: 70,
+            b: 70,
+        },
+    },
+    SwitchPresetInfo {
+        raw_id: 1,
+        switch_type: SwitchType::Magneto,
+        name: "Magneto (TTC KOM)",
+        travel_um: 3375,
+        color: RgbColor {
+            r: 255,
+            g: 150,
+            b: 150,
+        },
+    },
+    SwitchPresetInfo {
+        raw_id: 2,
+        switch_type: SwitchType::CiYuPro,
+        name: "CiYu Pro",
+        travel_um: 3355,
+        color: RgbColor {
+            r: 102,
+            g: 210,
+            b: 206,
+        },
+    },
+    SwitchPresetInfo {
+        raw_id: 3,
+        switch_type: SwitchType::TianWangGaming,
+        name: "TianWang Gaming",
+        travel_um: 3344,
+        color: RgbColor {
+            r: 255,
+            g: 69,
+            b: 0,
+        },
+    },
+];
+
+/// Returns the four fixed magnetic switch profiles supported by Rainy 75 RT.
+pub fn fixed_switch_presets() -> &'static [SwitchPresetInfo] {
+    FIXED_SWITCH_PRESETS
+}
+
+/// Validates and encodes 81 per-key switch types into the 162-byte `key_body` buffer.
+pub fn encode_switch_bodies(switches: &[SwitchType]) -> Result<[u8; KEY_COUNT * 2], Error> {
+    if switches.len() != KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "switch body list expects {KEY_COUNT} entries, got {}",
+            switches.len()
+        )));
+    }
+
+    let mut distinct = BTreeSet::new();
+    let mut buf = [0u8; KEY_COUNT * 2];
+    for (idx, &sw) in switches.iter().enumerate() {
+        let raw = sw.to_raw().ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "cannot write unknown switch type {sw:?} at index {idx}"
+            ))
+        })?;
+        distinct.insert(raw);
+        buf[idx * 2..idx * 2 + 2].copy_from_slice(&raw.to_le_bytes());
+    }
+
+    if distinct.len() > MAX_DISTINCT_SWITCH_TYPES {
+        return Err(Error::InvalidParameter(format!(
+            "at most {MAX_DISTINCT_SWITCH_TYPES} distinct switch types are supported"
+        )));
+    }
+    Ok(buf)
+}
+
+/// Converts a key travel depth in micrometers to a `0..=100` travel percentage.
+pub fn compute_travel_percent(height_um: u16, max_travel_um: u16) -> u8 {
+    if height_um == 0 || max_travel_um == 0 {
+        return 0;
+    }
+    if height_um > max_travel_um.saturating_sub(3) {
+        return 100;
+    }
+    let num = u32::from(height_um) * 100;
+    let den = u32::from(max_travel_um);
+    num.div_ceil(den).min(100) as u8
 }
 
 /// Decodes the 81 per-key switch bodies (`0x80070144`, 162 B).

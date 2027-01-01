@@ -34,7 +34,10 @@ pub const OPCODE_TELEMETRY: u8 = 0xFD;
 pub const READ_REQUEST_LEN: usize = 11;
 pub const SHORT_ACK_LEN: usize = 5;
 pub const CONFIG_SWITCH_FRAME_LEN: usize = 6;
+pub const TELEMETRY_979_LEN: usize = 979;
 pub const TELEMETRY_1001_LEN: usize = 1001;
+/// Maximum number of distinct magnetic switch types supported simultaneously.
+pub const MAX_DISTINCT_SWITCH_TYPES: usize = 4;
 /// Largest payload that fits inside one 1024-byte read or write frame (1024 - 13).
 pub const MAX_READ_PAYLOAD: usize = REPORT_SIZE - 13;
 pub const MAX_WRITE_PAYLOAD: usize = REPORT_SIZE - 13;

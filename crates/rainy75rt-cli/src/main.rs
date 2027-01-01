@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
     BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DeviceSnapshot,
     DksActionInput, DksKeyConfig, DksTriggerMode, Error, ImportOptions, KEY_COUNT, KEYCODE_EMPTY,
     KeyLayer, KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
-    Rainy75RtClient, SocdQuickPair, USAGE_ID, USAGE_PAGE, VENDOR_ID, dynamic_effect_presets,
-    enumerate_devices, game_presets, supported_keycodes,
+    Rainy75RtClient, SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID,
+    compute_travel_percent, dynamic_effect_presets, enumerate_devices, fixed_switch_presets,
+    game_presets, supported_keycodes,
 };
 use serde::Serialize;
 
@@ -117,6 +118,65 @@ fn build_cli() -> Command {
         .subcommand(
             Command::new("presets")
                 .about("List built-in clean-room game key presets (offline)")
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("switches")
+                .about("List the four fixed Rainy 75 RT magnetic switch profiles (offline)")
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("telemetry")
+                .about("Stream live 0xFD key travel depth telemetry frames (read-only)")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("frames")
+                        .long("frames")
+                        .value_parser(value_parser!(usize))
+                        .default_value("10")
+                        .help("Number of 0xFD frames to collect"),
+                )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-switch")
+                .about("Assign one of the four fixed switch types to selected keys in RAM")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("keys")
+                        .long("keys")
+                        .value_name("SPEC")
+                        .required(true)
+                        .help("Target keys: comma indices or all/wasd/numbers/alphas"),
+                )
+                .arg(
+                    Arg::new("type")
+                        .long("type")
+                        .value_parser(["rgb-magneto", "magneto", "ciyu-pro", "tianwang"])
+                        .required(true)
+                        .help("Fixed switch profile"),
+                )
+                .arg(backup_arg.clone())
+                .arg(save_arg.clone())
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("set-auto-calib")
+                .about("Toggle firmware auto-calibration (0x80080B89)")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("enabled")
+                        .long("enabled")
+                        .value_parser(["on", "off"])
+                        .required(true)
+                        .help("Enable (on) or disable (off)"),
+                )
+                .arg(
+                    Arg::new("no-save")
+                        .long("no-save")
+                        .action(ArgAction::SetTrue)
+                        .help("Keep change in RAM only instead of saving to flash"),
+                )
                 .arg(json_arg.clone()),
         )
         .subcommand(
@@ -673,6 +733,29 @@ fn main() -> ExitCode {
             cmd_presets(sub.get_flag("json"));
             Ok(())
         }
+        Some(("switches", sub)) => {
+            cmd_switches(sub.get_flag("json"));
+            Ok(())
+        }
+        Some(("telemetry", sub)) => cmd_telemetry(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<usize>("frames").expect("default"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-switch", sub)) => cmd_set_switch(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("keys").expect("required"),
+            sub.get_one::<String>("type").expect("required"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("save"),
+            sub.get_flag("json"),
+        ),
+        Some(("set-auto-calib", sub)) => cmd_set_auto_calib(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("enabled").map(String::as_str) == Some("on"),
+            !sub.get_flag("no-save"),
+            sub.get_flag("json"),
+        ),
         Some(("backup", sub)) => cmd_backup(
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_one::<String>("out").expect("required"),
@@ -915,6 +998,153 @@ fn cmd_presets(as_json: bool) {
             item.description
         );
     }
+}
+
+fn cmd_switches(as_json: bool) {
+    let list = fixed_switch_presets();
+    if as_json {
+        print_json(&list);
+        return;
+    }
+    println!("{:>3}  {:<28}  Travel", "ID", "Name");
+    for item in list {
+        println!(
+            "{:>3}  {:<28}  {:.3} mm",
+            item.raw_id,
+            item.name,
+            f64::from(item.travel_um) / 1000.0
+        );
+    }
+}
+
+fn cmd_telemetry(hid_path: Option<&str>, target_frames: usize, as_json: bool) -> Result<(), Error> {
+    if target_frames == 0 {
+        return Err(Error::InvalidParameter(
+            "--frames must be at least 1".to_owned(),
+        ));
+    }
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let switches = client.read_switch_bodies()?;
+    let mut frames = Vec::with_capacity(target_frames);
+    let mut last_hb = Instant::now() - Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_millis((target_frames as u64) * 120 + 2000);
+
+    while frames.len() < target_frames && Instant::now() < deadline {
+        if last_hb.elapsed() >= Duration::from_millis(900) {
+            client.send_heartbeat()?;
+            last_hb = Instant::now();
+        }
+        if let Some(frame) = client.poll_telemetry_frame(Duration::from_millis(80))? {
+            if !as_json {
+                let (peak_idx, peak_um) = frame
+                    .heights_um
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|&(_, h)| h)
+                    .map(|(i, &h)| (i, h))
+                    .unwrap_or((0, 0));
+                let max_travel = switches[peak_idx].travel_um().unwrap_or(3375);
+                let pct = compute_travel_percent(peak_um, max_travel);
+                println!(
+                    "frame {:>3}/{:<3} | peak key #{:<2} = {:.3} mm ({:>3}%) | raw>>4={}",
+                    frames.len() + 1,
+                    target_frames,
+                    peak_idx,
+                    f64::from(peak_um) / 1000.0,
+                    pct,
+                    frame.raw_adc[peak_idx] >> 4
+                );
+            }
+            frames.push(frame);
+        }
+    }
+    client.disconnect();
+
+    if frames.is_empty() {
+        return Err(Error::Timeout {
+            attempts: 1,
+            timeout_ms: 2000,
+        });
+    }
+    if as_json {
+        print_json(&frames);
+    }
+    Ok(())
+}
+
+fn cmd_set_switch(
+    hid_path: Option<&str>,
+    keys_spec: &str,
+    type_str: &str,
+    backup_out: Option<&str>,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let key_indices = parse_key_spec(keys_spec)?;
+    let switch_type = match type_str {
+        "rgb-magneto" => SwitchType::RgbMagneto,
+        "magneto" => SwitchType::Magneto,
+        "ciyu-pro" => SwitchType::CiYuPro,
+        "tianwang" => SwitchType::TianWangGaming,
+        other => {
+            return Err(Error::InvalidParameter(format!(
+                "unsupported switch type '{other}'"
+            )));
+        }
+    };
+
+    eprintln!(
+        "warning: recalibrate the keyboard after physically replacing magnetic switches (offline calibration: hold C while plugging in USB, press keys, then F+N+S to save)"
+    );
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+    }
+
+    let switches = client.set_switch_bodies(&key_indices, switch_type)?;
+    if save {
+        client.save_to_flash()?;
+    }
+    client.disconnect();
+
+    if as_json {
+        print_json(&switches);
+        return Ok(());
+    }
+
+    println!(
+        "Updated {} key(s) to switch '{}' [{}].",
+        key_indices.len(),
+        switch_type.display_name(),
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
+}
+
+fn cmd_set_auto_calib(
+    hid_path: Option<&str>,
+    enabled: bool,
+    save: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let calib = client.set_auto_calibration(enabled, save)?;
+    client.disconnect();
+
+    if as_json {
+        print_json(&calib);
+        return Ok(());
+    }
+
+    println!(
+        "Auto-calibration is now {} [{}].",
+        on_off(calib.auto_calibration_enabled),
+        if save { "saved to flash" } else { "RAM only" }
+    );
+    Ok(())
 }
 
 fn parse_key_spec(spec: &str) -> Result<Vec<u8>, Error> {

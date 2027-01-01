@@ -26,18 +26,19 @@ use crate::protocol::memory::{
     REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN, REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN,
     REGION_KEY_PRESS, REGION_KEY_PRESS_PRO, REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB,
     REGION_KEY_RGB_MODE, REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT,
-    REGION_TOP_VALUE, build_game_preset, decode_advanced_key_slot, decode_calibration_config,
-    decode_firmware_version, decode_keymap_config, decode_lighting_config,
-    decode_performance_config, decode_profile_state, decode_switch_bodies, encode_combo_slot_parts,
-    encode_dks_slot, encode_per_key_lighting, encode_performance_regions, encode_profile_name,
-    game_presets, key_slot_address, primary_led_for_key, profile_enable_address,
-    profile_name_address, socd_slot_address, validate_normal_ordering,
+    REGION_TOP_VALUE, build_game_preset, compute_travel_percent, decode_advanced_key_slot,
+    decode_calibration_config, decode_firmware_version, decode_keymap_config,
+    decode_lighting_config, decode_performance_config, decode_profile_state, decode_switch_bodies,
+    encode_combo_slot_parts, encode_dks_slot, encode_per_key_lighting, encode_performance_regions,
+    encode_profile_name, encode_switch_bodies, fixed_switch_presets, game_presets,
+    key_slot_address, primary_led_for_key, profile_enable_address, profile_name_address,
+    socd_slot_address, validate_normal_ordering,
 };
 use crate::protocol::{
     FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
     LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ, OPCODE_SAVE, OPCODE_TELEMETRY, OPCODE_WRITE,
     PRODUCT_ID, REPORT_SIZE, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W,
-    TELEMETRY_1001_LEN, VENDOR_ID,
+    TELEMETRY_979_LEN, TELEMETRY_1001_LEN, VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -107,6 +108,9 @@ fn fast_config() -> ClientConfig {
         save_settle_delay: Duration::ZERO,
         profile_switch_timeout: Duration::from_millis(25),
         telemetry_timeout: Duration::from_millis(25),
+        close_settle_delay: Duration::ZERO,
+        telemetry_drain_idle: Duration::ZERO,
+        telemetry_drain_max: Duration::ZERO,
         max_attempts: 3,
         retry_delay: Duration::ZERO,
     }
@@ -1563,4 +1567,135 @@ fn config_import_enforces_firmware_version_guard() {
         ),
         Err(Error::InvalidParameter(_))
     ));
+}
+
+/// 979-byte averaged telemetry frames decode 6-sample averages per key and compute travel percent.
+#[test]
+fn telemetry_979_decoder_and_travel_percent_match_spec() {
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = OPCODE_TELEMETRY;
+    report[2..4].copy_from_slice(&(TELEMETRY_979_LEN as u16).to_le_bytes());
+    for sample in 0..6u16 {
+        let val = 30_000 + sample * 6; // average across 0..5 is 30_015
+        for key in 0..KEY_COUNT {
+            let off = 4 + (usize::from(sample) * KEY_COUNT + key) * 2;
+            report[off..off + 2].copy_from_slice(&(val + key as u16).to_le_bytes());
+        }
+    }
+    let crc = crc16_modbus(&report[..TELEMETRY_979_LEN - 3]);
+    report[TELEMETRY_979_LEN - 3..TELEMETRY_979_LEN - 1].copy_from_slice(&crc.to_le_bytes());
+    report[TELEMETRY_979_LEN - 1] = FRAME_END;
+
+    match decode_input_report(&report).unwrap() {
+        InboundFrame::Telemetry(frame) => {
+            assert!(frame.averaged);
+            assert!(frame.heights_um.is_empty());
+            assert_eq!(frame.raw_adc.len(), KEY_COUNT);
+            assert_eq!(frame.raw_adc[0], 30_015);
+            assert_eq!(frame.raw_adc[10], 30_025);
+        }
+        other => panic!("expected averaged telemetry frame, got {other:?}"),
+    }
+
+    assert_eq!(compute_travel_percent(0, 3375), 0);
+    assert_eq!(compute_travel_percent(1688, 3375), 51);
+    assert_eq!(compute_travel_percent(3373, 3375), 100);
+    assert_eq!(compute_travel_percent(4000, 3375), 100);
+}
+
+/// Switch body writes and auto-calibration toggle validate bounds and verify readback.
+#[test]
+fn switch_body_and_auto_calibration_writes_verify_readback() {
+    assert_eq!(fixed_switch_presets().len(), 4);
+    assert!(matches!(
+        encode_switch_bodies(&vec![SwitchType::Unknown(9); KEY_COUNT]),
+        Err(Error::InvalidParameter(_))
+    ));
+
+    let u16_fill =
+        |val: u16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+    let orig_body = u16_fill(1);
+    let mut updated_body = orig_body.clone();
+    updated_body[0..2].copy_from_slice(&2u16.to_le_bytes()); // key 0 -> CiYuPro
+
+    let transport = MockTransport::new(vec![
+        // set_switch_bodies(&[0], CiYuPro)
+        Ok(Some(build_read_response(
+            REGION_KEY_BODY.address,
+            &orig_body,
+        ))),
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BODY.address,
+            &updated_body,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_KEY_BODY.address,
+            &updated_body,
+        ))),
+        // set_auto_calibration(false, false)
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            REGION_AUTO_CALIB_ENABLE.address,
+            &[0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_AUTO_CALIB_ENABLE.address,
+            &[0],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_TOP_VALUE.address,
+            &u16_fill(30_500),
+        ))),
+        Ok(Some(build_read_response(
+            REGION_BOT_VALUE.address,
+            &u16_fill(19_000),
+        ))),
+        // send_heartbeat + poll_telemetry_frame
+        Ok(Some(build_telemetry_report(30_200, 1200))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let switches = client.set_switch_bodies(&[0], SwitchType::CiYuPro).unwrap();
+    assert_eq!(switches[0], SwitchType::CiYuPro);
+    assert_eq!(switches[1], SwitchType::Magneto);
+
+    let calib = client.set_auto_calibration(false, false).unwrap();
+    assert!(!calib.auto_calibration_enabled);
+
+    client.send_heartbeat().unwrap();
+    let polled = client
+        .poll_telemetry_frame(Duration::from_millis(25))
+        .unwrap()
+        .unwrap();
+    assert!(!polled.averaged);
+    assert_eq!(polled.heights_um[0], 1200);
+}
+
+/// Graceful disconnect drains remaining telemetry burst frames before closing the handle.
+#[test]
+fn disconnect_drains_in_flight_telemetry_before_closing() {
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_telemetry_report(30_000, 100))),
+        Ok(Some(build_telemetry_report(30_010, 200))),
+        Ok(Some(build_telemetry_report(30_020, 300))),
+        Ok(None),
+    ]);
+    let mut cfg = fast_config();
+    cfg.telemetry_drain_idle = Duration::from_millis(10);
+    cfg.telemetry_drain_max = Duration::from_millis(100);
+
+    let mut client = Rainy75RtClient::new(transport, cfg);
+    client.send_heartbeat().unwrap();
+    let first = client
+        .poll_telemetry_frame(Duration::from_millis(25))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.heights_um[0], 100);
+
+    client.disconnect();
+    assert!(!client.is_connected());
+    assert!(client.transport().closed);
+    assert!(client.transport().reads.is_empty());
 }

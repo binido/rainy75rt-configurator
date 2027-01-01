@@ -23,6 +23,7 @@
     readBackupFile,
   } from "$lib/backupFile.js";
   import AdvancedKeysPanel from "$lib/components/AdvancedKeysPanel.svelte";
+  import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
   import KeymapPanel from "$lib/components/KeymapPanel.svelte";
   import LightingPanel from "$lib/components/LightingPanel.svelte";
   import PerformancePanel from "$lib/components/PerformancePanel.svelte";
@@ -44,19 +45,26 @@
     getDynamicEffects,
     getGamePresets,
     getSupportedKeycodes,
+    getSwitchPresets,
     importConfig,
     isDesktopRuntime,
     normalizeIpcError,
+    onKeyTesterFrame,
+    onKeyTesterStopped,
     readAdvancedKeySlot,
     readDeviceConfig,
     restoreConfigBackup,
     saveToFlash,
+    setAutoCalibration,
     setComboKey,
     setDksKey,
     setKeyMapping,
     setProfileEnabled,
     setProfileName,
     setSocdOverride,
+    setSwitchBodies,
+    startKeyTester,
+    stopKeyTester,
     switchProfile,
     updateLightingGlobal,
     updatePerKeyLighting,
@@ -94,6 +102,9 @@
     PerKeyLightingUpdate,
     PerformanceUpdate,
     SocdQuickPair,
+    SwitchPresetInfo,
+    SwitchType,
+    TelemetryFrame,
   } from "$lib/types.js";
 
   const prefersDark = new MediaQuery("prefers-color-scheme: dark");
@@ -108,6 +119,7 @@
   let keycodes = $state<KeycodeInfo[]>([]);
   let effects = $state<DynamicEffectPreset[]>([]);
   let presets = $state<GamePresetInfo[]>([]);
+  let switchPresets = $state<SwitchPresetInfo[]>([]);
   let status = $state<ConnectionStatus>({
     connected: false,
     device: null,
@@ -116,8 +128,17 @@
   let snapshot = $state<DeviceSnapshot | null>(null);
   let loadedSlot = $state<AdvancedKeySlot | null>(null);
   let preImportBackup = $state<ConfigBackup | null>(null);
+  let testerRunning = $state(false);
+  let telemetry = $state<TelemetryFrame | null>(null);
+  let telemetryFrames = $state(0);
   let activeTab = $state<
-    "overview" | "keymap" | "performance" | "advanced" | "lighting" | "profiles"
+    | "overview"
+    | "keymap"
+    | "performance"
+    | "advanced"
+    | "lighting"
+    | "profiles"
+    | "diagnostics"
   >("overview");
   let hasUnsavedChanges = $state(false);
   let notice = $state<string | null>(null);
@@ -478,21 +499,109 @@
     });
   }
 
-  onMount(() => {
-    if (inDesktop) {
-      void (async () => {
-        try {
-          [keycodes, effects, presets] = await Promise.all([
-            getSupportedKeycodes(),
-            getDynamicEffects(),
-            getGamePresets(),
-          ]);
-        } catch (err) {
-          error = normalizeIpcError(err);
-        }
-        await handleRefreshDevices();
-      })();
+  async function selectTab(
+    next:
+      | "overview"
+      | "keymap"
+      | "performance"
+      | "advanced"
+      | "lighting"
+      | "profiles"
+      | "diagnostics",
+  ) {
+    if (
+      activeTab === "diagnostics" &&
+      next !== "diagnostics" &&
+      testerRunning
+    ) {
+      await handleStopTester();
     }
+    activeTab = next;
+  }
+
+  async function handleStartTester() {
+    error = null;
+    try {
+      telemetryFrames = 0;
+      telemetry = null;
+      await startKeyTester();
+      testerRunning = true;
+    } catch (err) {
+      error = normalizeIpcError(err);
+      testerRunning = false;
+    }
+  }
+
+  async function handleStopTester() {
+    try {
+      await stopKeyTester();
+    } catch (err) {
+      error = normalizeIpcError(err);
+    } finally {
+      testerRunning = false;
+    }
+  }
+
+  async function handleSetSwitchBodies(
+    keyIndices: number[],
+    switchType: SwitchType,
+  ) {
+    await runAction(async () => {
+      const updated = await setSwitchBodies(keyIndices, switchType);
+      if (snapshot) {
+        snapshot = { ...snapshot, switches: updated };
+      }
+      hasUnsavedChanges = true;
+      notice = m.status_switches_updated();
+    });
+  }
+
+  async function handleSetAutoCalibration(enabled: boolean, save: boolean) {
+    await runAction(async () => {
+      const updated = await setAutoCalibration(enabled, save);
+      if (snapshot) {
+        snapshot = { ...snapshot, calibration: updated };
+      }
+      if (!save) {
+        hasUnsavedChanges = true;
+      }
+      notice = m.status_auto_calib_updated();
+    });
+  }
+
+  onMount(() => {
+    if (!inDesktop) return;
+    let unlistenFrame: (() => void) | null = null;
+    let unlistenStop: (() => void) | null = null;
+
+    void (async () => {
+      try {
+        [keycodes, effects, presets, switchPresets] = await Promise.all([
+          getSupportedKeycodes(),
+          getDynamicEffects(),
+          getGamePresets(),
+          getSwitchPresets(),
+        ]);
+        unlistenFrame = await onKeyTesterFrame((frame) => {
+          telemetry = frame;
+          telemetryFrames += 1;
+        });
+        unlistenStop = await onKeyTesterStopped(() => {
+          testerRunning = false;
+        });
+      } catch (err) {
+        error = normalizeIpcError(err);
+      }
+      await handleRefreshDevices();
+    })();
+
+    return () => {
+      if (testerRunning) {
+        void stopKeyTester();
+      }
+      unlistenFrame?.();
+      unlistenStop?.();
+    };
   });
 </script>
 
@@ -802,7 +911,7 @@
     {/if}
 
     {#if snapshot}
-      <nav class="flex gap-2 border-b border-border pb-2">
+      <nav class="flex flex-wrap gap-2 border-b border-border pb-2">
         <button
           type="button"
           class={`rounded-md px-3 py-1.5 text-xs font-medium ${
@@ -810,7 +919,7 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "overview")}
+          onclick={() => selectTab("overview")}
         >
           {m.tab_overview()}
         </button>
@@ -821,7 +930,7 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "keymap")}
+          onclick={() => selectTab("keymap")}
         >
           {m.tab_keymap()}
         </button>
@@ -832,7 +941,7 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "performance")}
+          onclick={() => selectTab("performance")}
         >
           {m.tab_performance()}
         </button>
@@ -843,7 +952,7 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "advanced")}
+          onclick={() => selectTab("advanced")}
         >
           {m.tab_advanced()}
         </button>
@@ -854,7 +963,7 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "lighting")}
+          onclick={() => selectTab("lighting")}
         >
           {m.tab_lighting()}
         </button>
@@ -865,9 +974,20 @@
               ? "bg-primary text-primary-foreground"
               : "border border-border bg-card hover:bg-accent"
           }`}
-          onclick={() => (activeTab = "profiles")}
+          onclick={() => selectTab("profiles")}
         >
           {m.tab_profiles()}
+        </button>
+        <button
+          type="button"
+          class={`rounded-md px-3 py-1.5 text-xs font-medium ${
+            activeTab === "diagnostics"
+              ? "bg-primary text-primary-foreground"
+              : "border border-border bg-card hover:bg-accent"
+          }`}
+          onclick={() => selectTab("diagnostics")}
+        >
+          {m.tab_diagnostics()}
         </button>
       </nav>
 
@@ -925,6 +1045,21 @@
           onExportSections={handleExportSections}
           onImportConfig={handleImportConfig}
           onUndoImport={handleUndoImport}
+        />
+      {:else if activeTab === "diagnostics"}
+        <DiagnosticsPanel
+          keys={snapshot.keymap.keys}
+          switches={snapshot.switches}
+          {switchPresets}
+          calibration={snapshot.calibration}
+          {testerRunning}
+          {telemetry}
+          {telemetryFrames}
+          {busy}
+          onStartTester={handleStartTester}
+          onStopTester={handleStopTester}
+          onSetSwitchBodies={handleSetSwitchBodies}
+          onSetAutoCalibration={handleSetAutoCalibration}
         />
       {:else}
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">

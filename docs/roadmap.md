@@ -212,28 +212,35 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ---
 
-## Phase 6 — Live Diagnostics, Switch Bodies & Calibration
+## Phase 6 — Live Diagnostics, Switch Bodies & Calibration (Non-Destructive Scope Complete on Linux)
 
 **Priority:** P2 | **Dependencies:** Phase 2 (telemetry), Phase 3 (writes)
 
 ### Tasks
 
-- [ ] Implement continuous Key Tester streaming (1 Hz `0x00` heartbeat loop, `0xFD` 1001-byte parser, optional 979-byte fallback, live raw ADC + travel depth µm + travel % per key) — `F-CONN-04`, `F-DIAG-01`..`F-DIAG-05`
-- [ ] Implement fixed switch body selection (4 types: RGB Magneto, Magneto, CiYu Pro, TianWang Gaming) with readback verification and recalibration warning — `F-SW-01`..`F-SW-03`
-- [ ] Verify `0xFE` manual calibration start/stop stream and `top_value`/`bot_value` write+save flow on hardware (requires user approval) — `F-CAL-01`, `F-CAL-03`, `F-CAL-04`, `F-CAL-06`
-- [ ] Implement auto-calibration toggle (`0x80080B89` + immediate Save) — `F-CAL-05`
-- [ ] Document offline calibration workflow (`C` on power-up, `F+N+S` save) in in-app help — `F-CAL-07`
+- [x] Implement continuous Key Tester streaming (1 Hz `0x00` heartbeat loop, `0xFD` 1001-byte parser, 979-byte 6-sample averaged fallback, live raw ADC + travel depth µm + travel % per key + selected-key readout) — `F-CONN-04`, `F-DIAG-01`..`F-DIAG-05`
+- [x] Implement fixed switch body selection (4 types: RGB Magneto, Magneto, CiYu Pro, TianWang Gaming) with 162-byte readback verification and recalibration confirmation warning — `F-SW-01`..`F-SW-03`
+- [ ] Verify `0xFE` manual calibration start/stop stream and `top_value`/`bot_value` write+save flow on hardware (**intentionally gated — requires separate explicit user consent per safety policy**) — `F-CAL-01`, `F-CAL-03`, `F-CAL-04`, `F-CAL-06`
+- [x] Implement auto-calibration toggle (`0x80080B89` with readback verify and optional immediate Save) and 81-key ADC calibration bounds inspector — `F-CAL-05`, `F-CAL-08`
+- [x] Document offline calibration workflow (`C` on power-up, `F+N+S` save) in in-app help — `F-CAL-07`
 
-### Technical Risks
+### Technical Risks & Safety Gate
 
 - Incorrect calibration values can make keys unresponsive until recalibrated
-  or reset via offline calibration (`C` on boot). Mandatory backup of
-  `top_value`/`bot_value` and explicit confirmation dialog are required.
+  or reset via offline calibration (`C` on boot). Manual `0xFE` calibration and
+  writes to `top_value`/`bot_value` therefore stay disabled until explicitly
+  approved separately.
+
+### Hardware Verification
+
+- Opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`, `1.82 s`) verified reversible `key_body` write (`0x80070144`, 162 B), reversible RAM-only `auto_calib_enable` toggle (`0x80080B89`), and continuous multi-frame `0xFD` streaming (`>= 5` consecutive frames) on Linux x86_64.
+- Live `rainy75rt-cli telemetry --frames 5` verified end-to-end streaming.
 
 ### Exit Criteria
 
-- Smooth ~25 Hz live key depth telemetry in desktop UI without starving read
-  commands; verified switch-body selection and safe calibration workflow.
+- Smooth ~25 Hz live key depth telemetry in desktop UI without starving read/write
+  commands; verified switch-body selection and auto-calibration toggle on Linux.
+  (Manual `0xFE` calibration remains gated pending explicit approval.)
 
 ---
 

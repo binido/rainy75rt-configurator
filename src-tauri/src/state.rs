@@ -1,4 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 use rainy75rt_core::{DetectedDevice, DeviceSummary, Error, HidapiTransport, Rainy75RtClient};
 use serde::Serialize;
@@ -14,6 +16,20 @@ pub struct ConnectedSession {
 #[derive(Default)]
 pub struct AppState {
     pub session: Arc<Mutex<Option<ConnectedSession>>>,
+    pub tester_running: Arc<AtomicBool>,
+    pub tester_handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl AppState {
+    /// Signals any active Key Tester stream thread to stop and waits for it to exit cleanly.
+    pub fn stop_tester(&self) {
+        self.tester_running.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.tester_handle.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Serializable connection state returned to the frontend.

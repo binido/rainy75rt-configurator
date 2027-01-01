@@ -40,14 +40,20 @@
   leading `0x00` and sends the exact 1024-byte report to EP3 OUT. Verified
   independently on Linux via both raw `hidraw` and Rust `hidapi` 2.x across all
   24 read regions plus heartbeat telemetry in a single session (~90–125 ms).
-- **Post-close USB re-enumeration quirk (Confirmed on Linux, firmware v0.0.43)**:
-  after a process closes the vendor HID handle (causing Linux `usbhid_close` to
-  cancel the EP2 IN interrupt URB), the keyboard frequently performs a brief
-  USB disconnect/re-enumeration (~0.5–1 s later, bumping the USB device number
-  while preserving the interface layout). Back-to-back CLI invocations within
-  that ~1 s window can see `ENODEV` or `EPROTO`; keeping a single persistent
-  handle open in the desktop app avoids repeated re-enumerations, and the
-  transport maps `EPROTO`/`ENODEV`/`EIO` cleanly to `DeviceDisconnected`.
+- **Post-close USB re-enumeration quirk and root-cause fix (Confirmed on Linux,
+  firmware v0.0.43)**:
+  - Closing `/dev/hidraw*` immediately (`< 50 ms`) after a `0x04`/`0x03`
+    transaction, or closing early while a 50-frame `0xFD` heartbeat telemetry
+    burst (~2.0 s) is still in flight, cancels Linux `usbhid`'s EP2 IN URB and
+    causes firmware `v0.0.43` to soft-reset USB ~200–350 ms later (and can leave
+    the freshly re-enumerated endpoint prone to dropping the next write).
+  - Empirically verified mitigation on Linux: keeping the handle open for a
+    brief settle read (`>= 50 ms`; client default `80 ms`) after normal HID
+    commands, and draining remaining `0xFD` frames until idle silence (`120 ms`,
+    capped at `2.5 s`) after any `0x00` heartbeat before closing `hidraw`,
+    **completely eliminates** the USB disconnect/re-enumeration (verified 6/6
+    back-to-back CLI runs — 3x `check` + 3x `telemetry --frames 5` with zero
+    delay between runs and 0 kernel USB disconnects).
 - **Reads**: `read(fd, buffer, 1024)` / `hidapi::HidDevice::read_timeout`
   returns the raw 1024-byte input report (no report-ID prefix byte because the
   descriptor defines no Report ID).

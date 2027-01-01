@@ -293,6 +293,20 @@ export interface CalibrationConfig {
   bottomAdc: number[];
 }
 
+export interface SwitchPresetInfo {
+  rawId: number;
+  switchType: SwitchType;
+  name: string;
+  travelUm: number;
+  color: RgbColor;
+}
+
+export interface TelemetryFrame {
+  rawAdc: number[];
+  heightsUm: number[];
+  averaged: boolean;
+}
+
 export interface DeviceSummary {
   device: DetectedDevice;
   firmware: FirmwareVersion;

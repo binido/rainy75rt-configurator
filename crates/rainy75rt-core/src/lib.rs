@@ -22,10 +22,11 @@ pub use model::{
     DynamicEffectPreset, FirmwareVersion, GamePresetInfo, KeyEntry, KeyLayer, KeyMode, KeyRgb,
     KeymapConfig, LedMode, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate,
     PerformanceConfig, PerformanceUpdate, ProfileSlot, ProfileState, RgbColor, SocdQuickPair,
-    SwitchType, TelemetryFrame,
+    SwitchPresetInfo, SwitchType, TelemetryFrame,
 };
 pub use protocol::memory::{
-    ALLOWED_SLEEP_TIMEOUTS_SECS, FN_FIXED_KEY_INDICES, dynamic_effect_presets, game_presets,
+    ALLOWED_SLEEP_TIMEOUTS_SECS, FN_FIXED_KEY_INDICES, compute_travel_percent,
+    dynamic_effect_presets, fixed_switch_presets, game_presets,
 };
 pub use protocol::{
     BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,

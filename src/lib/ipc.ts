@@ -1,8 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AdvancedKeyMutationResult,
   AdvancedKeySlot,
   BackupRestoreScope,
+  CalibrationConfig,
   ComboKeyConfig,
   ConfigBackup,
   ConnectionStatus,
@@ -25,6 +27,9 @@ import type {
   PerformanceUpdate,
   ProfileState,
   SocdQuickPair,
+  SwitchPresetInfo,
+  SwitchType,
+  TelemetryFrame,
 } from "./types.js";
 
 export function isDesktopRuntime(): boolean {
@@ -84,6 +89,11 @@ export async function getDynamicEffects(): Promise<DynamicEffectPreset[]> {
 export async function getGamePresets(): Promise<GamePresetInfo[]> {
   requireDesktop();
   return invoke<GamePresetInfo[]>("get_game_presets");
+}
+
+export async function getSwitchPresets(): Promise<SwitchPresetInfo[]> {
+  requireDesktop();
+  return invoke<SwitchPresetInfo[]>("get_switch_presets");
 }
 
 export async function connectDevice(path?: string): Promise<ConnectionStatus> {
@@ -282,4 +292,46 @@ export async function applyGamePreset(
     presetId,
     enableSocdAd,
   });
+}
+
+export async function setSwitchBodies(
+  keyIndices: number[],
+  switchType: SwitchType,
+): Promise<SwitchType[]> {
+  requireDesktop();
+  return invoke<SwitchType[]>("set_switch_bodies", { keyIndices, switchType });
+}
+
+export async function setAutoCalibration(
+  enabled: boolean,
+  save: boolean,
+): Promise<CalibrationConfig> {
+  requireDesktop();
+  return invoke<CalibrationConfig>("set_auto_calibration", { enabled, save });
+}
+
+export async function startKeyTester(): Promise<void> {
+  requireDesktop();
+  return invoke<void>("start_key_tester");
+}
+
+export async function stopKeyTester(): Promise<void> {
+  requireDesktop();
+  return invoke<void>("stop_key_tester");
+}
+
+export async function onKeyTesterFrame(
+  handler: (frame: TelemetryFrame) => void,
+): Promise<UnlistenFn> {
+  requireDesktop();
+  return listen<TelemetryFrame>("key-tester-frame", (event) =>
+    handler(event.payload),
+  );
+}
+
+export async function onKeyTesterStopped(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  requireDesktop();
+  return listen("key-tester-stopped", () => handler());
 }

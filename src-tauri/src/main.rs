@@ -16,6 +16,7 @@ fn main() {
             commands::get_supported_keycodes,
             commands::get_dynamic_effects,
             commands::get_game_presets,
+            commands::get_switch_presets,
             commands::connect_device,
             commands::disconnect_device,
             commands::get_connection_status,
@@ -43,6 +44,10 @@ fn main() {
             commands::set_dks_key,
             commands::clear_advanced_key,
             commands::apply_game_preset,
+            commands::set_switch_bodies,
+            commands::set_auto_calibration,
+            commands::start_key_tester,
+            commands::stop_key_tester,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Rainy 75 RT Configurator");

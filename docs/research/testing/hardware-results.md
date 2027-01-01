@@ -411,3 +411,27 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
      `export_backup_sections`, full restore of slot 2 name & enable flag, and
      heartbeat telemetry in one session alongside all Phase 3 & Phase 4 probes.
    - Result: **1 passed, 0 failed** in `1.73 s`.
+
+## Phase 6 Key Tester streaming, switch bodies & auto-calibration verification (2027-01-01)
+
+1. **Rust `rainy75rt-core` opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`)**:
+   - Verified reversible `set_switch_bodies(&[0], CiYuPro)` (162-byte write to
+     `0x80070144` + readback verify) and exact restore back to `Magneto`.
+   - Verified reversible RAM-only `set_auto_calibration(!orig, false)` (1-byte
+     write to `0x80080B89` + readback verify) and exact restore back to `On`.
+   - Verified continuous Key Tester polling (`sample_telemetry` +
+     `poll_telemetry_frame` receiving >= 5 consecutive validated 1001-byte
+     `0xFD` frames from one heartbeat burst).
+   - Graceful disconnect settle/drain (`close_settle_delay = 80 ms`,
+     `telemetry_drain_idle = 120 ms`) drained the remaining 50-frame `0xFD`
+     burst cleanly before closing `hidraw` with **0 kernel USB disconnects**.
+   - Result: **1 passed, 0 failed** in `3.78 s`.
+2. **CLI back-to-back stress check (`check` x3 + `telemetry --frames 5` x3)**:
+   - Executed 6 consecutive CLI invocations (`3x check` + `3x telemetry --frames 5`)
+     with zero delay between processes: 6/6 succeeded, streamed 5 consecutive
+     `0xFD` frames per telemetry run with live travel mm/percent and `raw >> 4`
+     readouts, and triggered **0 USB disconnect/re-enumeration events** in
+     kernel logs (`journalctl -k`).
+3. **Intentionally deferred per safety policy**:
+   - Manual calibration opcodes (`0xFE` start/stop) and writing `top_value` /
+     `bot_value` remain unexecuted pending explicit separate user consent.
