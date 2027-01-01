@@ -1,0 +1,215 @@
+# Architecture — Rainy 75 RT Configurator
+
+This document defines the architecture of `rainy75rt-configurator`, an
+independent, open-source desktop configurator strictly scoped to the WOBKEY
+Rainy 75 RT (`VID 0x36B0`, `PID 0x352F`).
+
+All design decisions are grounded in our clean-room research under
+[docs/research/](research/README.md).
+
+## Architectural Principles
+
+1. **Single-model specificity, zero generic driver bloat.**
+   The codebase targets only the WOBKEY Rainy 75 RT (`0x36B0:0x352F`, 81 keys,
+   85 LEDs, vendor HID interface 2 `0xFF60:0x61`, 1024-byte unnumbered reports).
+   We do not build multi-vendor plugin systems, generic protocol registries, or
+   abstractions for standard Rainy 75 (`0x320F:0x5055`), Rainy 98, or Zen 65 RT.
+2. **Confirmed commands only in production code.**
+   Only commands and memory regions verified against physical hardware are
+   implemented in the active protocol layer. Unverified write, save, reset,
+   calibration, and firmware-update opcodes stay documented in
+   `docs/research/protocol/` until explicitly authorized and hardware-verified.
+3. **Strict serialization of HID I/O.**
+   The keyboard exposes a single vendor HID interface (`0xFF60:0x61`) that
+   supports one in-flight transaction at a time and multiplexes asynchronous
+   `0xFD` telemetry and `0xC0` notifications on the same IN endpoint. All
+   device access is serialized through a single owned session mutex, and
+   inbound frames are demultiplexed by opcode, address, and length rather than
+   accepting the first arbitrary report.
+4. **Thin, safe IPC boundary.**
+   Tauri IPC exposes high-level, typed domain operations (`detect_devices`,
+   `connect_device`, `disconnect_device`, `get_connection_status`,
+   `get_device_info`, `read_device_config`). The frontend never receives raw
+   HID access, raw packet builders, or arbitrary SRAM/flash memory addresses.
+5. **Tauri-independent core & testability.**
+   `rainy75rt-core` has zero dependency on Tauri. Both `rainy75rt-cli` and
+   `src-tauri` consume `rainy75rt-core`. Transport I/O sits behind a narrow
+   `HidTransport` trait so automated tests exercise framing, CRC validation,
+   demultiplexing, retries, timeouts, and disconnects deterministically with a
+   mock transport without touching physical hardware.
+
+## Workspace Layout
+
+```text
+rainy75rt-configurator/
+├── crates/
+│   ├── rainy75rt-core/        # Protocol, transport, domain models, client session
+│   │   └── src/
+│   │       ├── lib.rs         # Public crate exports
+│   │       ├── error.rs       # Typed Error and TransportError enums
+│   │       ├── transport.rs   # HidTransport trait, HidapiTransport, device enumeration
+│   │       ├── protocol/
+│   │       │   ├── mod.rs     # Protocol constants and re-exports
+│   │       │   ├── crc.rs     # CRC-16/IBM (Modbus, poly 0xA001, init 0xFFFF)
+│   │       │   ├── frame.rs   # Read/heartbeat encoding, response/telemetry decoding
+│   │       │   └── memory.rs  # Verified 25-region read map & typed payload decoders
+│   │       ├── model.rs       # Domain structs (DeviceSnapshot, Lighting, Performance, ...)
+│   │       ├── keycodes.rs    # Clean-room keycode label & layout metadata (81 keys)
+│   │       └── client.rs      # Rainy75RtClient<T> & serialized session management
+│   └── rainy75rt-cli/         # Standalone diagnostic CLI (detect/info/check/read-config/diagnose)
+├── src-tauri/                 # Desktop shell, Managed AppState mutex, typed IPC commands
+├── src/                       # Svelte 5 + TypeScript + Tailwind + shadcn-svelte + Paraglide JS
+└── docs/
+    ├── architecture.md
+    ├── roadmap.md
+    └── research/              # Clean-room protocol & configurator specifications
+```
+
+## Layer Responsibilities
+
+### 1. Transport Layer (`rainy75rt_core::transport`)
+
+- **Device discovery (`enumerate_devices`)**:
+  Uses `hidapi::HidApi` to scan HID interfaces and accepts only interfaces
+  matching:
+  - `vendor_id == 0x36B0`
+  - `product_id == 0x352F`
+  - `usage_page == 0xFF60 && usage == 0x61` (falling back to
+    `interface_number == 2` only when a platform leaves usage fields zeroed,
+    while recording the observed metadata).
+- **Report I/O (`HidapiTransport`)**:
+  - **Write**: takes a logical `[u8; 1024]` report, prepends Report ID `0x00`
+    into a `[u8; 1025]` stack buffer, and calls `HidDevice::write`. On Linux
+    `hidraw`, Windows, and macOS, prepending `0x00` for an unnumbered report
+    ensures the host stack transmits the exact 1024-byte payload cleanly
+    without tripping Linux `hidraw` report-number validation.
+  - **Read**: calls `HidDevice::read_timeout` into a 1024-byte buffer with the
+    caller-specified timeout. Returns `Ok(None)` on timeout, `Ok(Some(buf))`
+    on a complete 1024-byte report, and `Err(TransportError::Disconnected)`
+    when the underlying OS handle reports disconnect/removal (`ENODEV`, `EIO`,
+    or hidapi disconnect status).
+  - **Close**: drops the `HidDevice` handle cleanly and marks the transport
+    closed so subsequent operations fail fast with `NotConnected` /
+    `Disconnected`.
+
+### 2. Protocol Layer (`rainy75rt_core::protocol`)
+
+- **CRC (`crc::crc16_modbus`)**:
+  Table-driven CRC-16/IBM (Modbus): reflected polynomial `0xA001`, init
+  `0xFFFF`, final XOR `0x0000`, stored little-endian immediately before `0xED`.
+- **Frame codec (`frame`)**:
+  - `encode_read_request(address, length) -> Result<[u8; 1024], Error>`:
+    Encodes `[0xBE, 0x04, 0x0B, 0x00, addr_le(4), len_be(2), 0xED]` zero-padded
+    to 1024 bytes. Rejects `length == 0` or `length > 1011`.
+  - `encode_heartbeat_request() -> [u8; 1024]`:
+    Encodes `[0xBE, 0x00, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
+  - `decode_input_report(report: &[u8]) -> Result<InboundFrame, Error>`:
+    Validates minimum length, `report[0] == 0xBE`, `plen` bounds (`<= 1024`),
+    `report[plen - 1] == 0xED`, and CRC-16/MODBUS over `report[0..plen - 3]`
+    against `u16::from_le_bytes([report[plen - 3], report[plen - 2]])`.
+    Dispatches into:
+    - `InboundFrame::ReadResponse { opcode, address, length, payload }` (for
+      opcode `0x04`, or `0x01` if ever returned)
+    - `InboundFrame::Telemetry1001(TelemetryFrame)` (for opcode `0xFD`,
+      `plen == 1001`)
+    - `InboundFrame::ConfigChanged { profile_index }` (for opcode `0xC0`,
+      `plen == 6`)
+- **Memory map & decoders (`memory`)**:
+  Defines the 25 confirmed read-only regions (addresses and exact byte lengths)
+  and pure functions that decode raw payloads into typed structs:
+  - `FirmwareVersion` (`0x800701E8`, 4 B)
+  - `ProfileState` (`0x800701F0`, 12 B + `0x80070268`, 256 B)
+  - `KeymapConfig` (`0x80080144`, `0x800801E6`, `0x8008097E`, `0x80081DE0`)
+  - `PerformanceConfig` (8 regions: `key_property`, normal press/return, RT
+    press/return, top/bottom dead zones, RT-Pro initial trigger)
+  - `SwitchType` array (`0x80070144`, 162 B)
+  - `LightingConfig` (`key_Rgb`, `key_RgbMode`, `key_Rgb_public`,
+    `key_dynamic`, `tactile_light`, plus the confirmed 81-to-85 serpentine LED
+    mapping)
+  - `CalibrationConfig` (`auto_calib_enable`, `top_value`, `bot_value`)
+
+### 3. Client & Session Layer (`rainy75rt_core::client`)
+
+- `Rainy75RtClient<T: HidTransport>` owns the transport exclusively (`&mut self`
+  for all I/O), preventing concurrent unsynchronized sends.
+- **Per-command timeout & demultiplexing**:
+  Each `read_region(address, length)` transaction has its own explicit timeout
+  (default 150 ms per attempt, up to 3 attempts with 50 ms backoff — never a
+  shared mutable timeout like the vendor WebHID transport). While waiting for
+  the response within the deadline, any interleaved `0xFD` telemetry frames or
+  `0xC0` notifications are parsed and skipped cleanly rather than falsely
+  satisfying the read request.
+- **Disconnect detection**:
+  If the transport returns `TransportError::Disconnected`, the client
+  immediately closes the handle, sets `connected = false`, and returns
+  `Error::DeviceDisconnected` so callers transition cleanly to a disconnected
+  state.
+
+### 4. CLI (`crates/rainy75rt-cli`)
+
+Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
+
+- `detect [--json]` — discover connected Rainy 75 RT HID interfaces.
+- `info [--path <hid-path>] [--json]` — connect, read USB identity + firmware
+  version + active profile summary, close cleanly.
+- `check [--path <hid-path>] [--json]` — verify open, read-only protocol
+  handshake (`firmwareVersion` + `currentConfig`), CRC integrity, and round-trip
+  latency.
+- `read-config [--path <hid-path>] [--all] [--json]` — read and display the
+  full confirmed configuration snapshot (summary by default, full 81-key dump
+  with `--all`, machine-readable with `--json`).
+- `diagnose [--path <hid-path>] [--telemetry] [--json]` — end-to-end
+  non-destructive health check covering HID enumeration, permissions, read
+  integrity across core regions, and optional single-frame heartbeat telemetry.
+
+### 5. Tauri Backend (`src-tauri`)
+
+- Maintains `AppState { session: Arc<Mutex<Session>> }` where `Session` stores
+  `Option<ConnectedSession>` (`DeviceInfo` + `Rainy75RtClient<HidapiTransport>`).
+- Every IPC command acquires the mutex inside `tauri::async_runtime::spawn_blocking`,
+  ensuring strict sequential HID execution without blocking the async runtime
+  or WebView UI thread.
+- Structured `IpcError { code, message, hint }` serializes typed core errors
+  into predictable codes (`device_not_found`, `permission_denied`,
+  `not_connected`, `device_disconnected`, `timeout`, `protocol_error`,
+  `transport_error`) for clean frontend localization and recovery actions.
+- Commands exposed:
+  - `detect_devices`
+  - `connect_device`
+  - `disconnect_device`
+  - `get_connection_status`
+  - `get_device_info`
+  - `read_device_config`
+
+### 6. Frontend (`src/`)
+
+- Built with Svelte 5 runes, TypeScript, Tailwind CSS v4, shadcn-svelte tokens,
+  and Paraglide JS (`en` + `ru`).
+- Strictly calls the typed Tauri IPC wrapper (`src/lib/ipc.ts`) — zero mock or
+  fabricated device data in production mode. When running outside Tauri (e.g.,
+  plain Vite preview), displays an explicit runtime notice rather than faking a
+  keyboard.
+- Displays:
+  - Detected devices list & connect/disconnect controls
+  - Connection status badge & refresh actions
+  - Device identity & firmware version (with update-available indicator when
+    firmware < 0.0.47)
+  - Read-only configuration overview tabs/cards: Profiles, Hall-Effect
+    Performance summary, Lighting settings, Switch bodies & Calibration status,
+    Keymap overview
+  - Clear, localized error banners with actionable troubleshooting hints.
+
+## Future Write Architecture (Phase 3+)
+
+When write experiments are explicitly authorized by the user:
+
+1. A dedicated `backup` service will snapshot all confirmed readable regions
+   into a timestamped local JSON backup before any write is permitted.
+2. Write operations (`0x03`), flash persistence (`0x02`), and profile switching
+   (`0xC0`) will live behind explicit typed domain mutations with range/bounds
+   validation and mandatory readback verification matching the vendor's safety
+   rules (e.g., verifying all 8 performance regions after write).
+3. Destructive operations (`0xEE` profile reset, `0xEF` factory recovery,
+   `0xFE` calibration write, `0xFC` DFU) will require explicit confirmation
+   gates and separate safety tests. Active firmware flashing remains out of
+   scope for initial releases.

@@ -1,0 +1,157 @@
+# Packet Format — Address-Based Protocol (Rainy 75 RT)
+
+All frames use `0xBE` as start marker and `0xED` as end marker. Output reports
+are zero-padded to 1024 bytes after the logical frame; input reports are also
+1024 bytes with zero padding after `0xED`.
+
+## Endianness summary
+
+| Field                                                      | Endianness                         |
+| ---------------------------------------------------------- | ---------------------------------- |
+| Frame total length (`plen`, bytes 2–3)                     | **little-endian** (`lo, hi`)       |
+| 32-bit flash/SRAM address (bytes 4–7)                      | **little-endian** (`addr0..addr3`) |
+| Payload data length in request/response header (bytes 8–9) | **big-endian** (`hi, lo`)          |
+| CRC-16 value before `0xED`                                 | **little-endian** (`crcLo, crcHi`) |
+| Multi-byte data fields (`uint16`, `uint32`) in payload     | **little-endian**                  |
+| Telemetry (`0xFD`) header total length (bytes 2–3)         | **little-endian**                  |
+
+## Host → device frames
+
+### Read (`0x04`) — Confirmed
+
+Logical frame: **11 bytes**, no CRC, zero-padded to 1024 for transmission.
+
+```
+offset:  0    1    2    3    4    5    6    7    8    9    10
+bytes:  BE   04   0B   00  a0   a1   a2   a3   lh   ll    ED
+```
+
+- `0x0B 0x00` = total frame length 11, little-endian.
+- `a0..a3` = address little-endian.
+- `lh ll` = requested data length, big-endian 16-bit.
+- Example (firmware version, addr `0x800701E8`, len 4):
+  `be 04 0b 00 e8 01 07 80 00 04 ed` + 1013 zero bytes.
+- Example (`key_map`, addr `0x80080144`, len 162):
+  `be 04 0b 00 44 01 08 80 00 a2 ed` + 1013 zero bytes.
+
+No checksum is present in read requests; the device responds regardless.
+
+### Write (`0x03`) — Documented (not sent)
+
+Logical frame: **`13 + a` bytes**, where `a` = data length, zero-padded to
+1024 for transmission.
+
+```
+offset:  0   1    2    3    4..7    8    9   10..(10+a-1)  (10+a) (11+a) (12+a)
+bytes:  BE  03  plLo plHi  addrLE  lenHi lenLo  data[0..a-1]  crcLo  crcHi   ED
+```
+
+- `plen = 13 + a`, little-endian at bytes 2–3.
+- `addrLE` = address little-endian.
+- `lenHi lenLo` = data length big-endian (same encoding as read request).
+- `data` = raw payload bytes.
+- `crc` = CRC-16/IBM (Modbus) over bytes `0..(10+a-1)` = header 10 bytes +
+  `a` data bytes = `plen - 3` bytes; stored little-endian at `plen-3` (low)
+  and `plen-2` (high).
+- `ED` at `plen-1`.
+- Example (computed, not sent): write keycode `41` (2 bytes `29 00`) at
+  `0x80080144`:
+  `be 03 0f 00 44 01 08 80 00 02 29 00 5b 5a ed` (CRC `0x5A5B`, stored `5B 5A`)
+  followed by zeros to 1024.
+- Write acknowledgement frame shape was not observed (writes are prohibited in
+  read-only research). The app's `writeData` only requires that some response
+  arrives; the shared read parser accepts response types `0x01` or `0x04`, so
+  the write ack may be type `0x01` or another `0x04` frame (Unknown).
+
+### Short control/command frames — Documented (except heartbeat)
+
+Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
+(`reportSize = 1024`).
+
+| Command                      | Logical frame (bytes) | Notes                                         |
+| ---------------------------- | --------------------- | --------------------------------------------- |
+| Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst |
+| Save `0x02`                  | `BE 02 05 00 ED`      | timeout 200 ms                                |
+| Firmware status `0x74`       | `BE 74 05 00 ED`      | timeout 200 ms                                |
+| Serial `0x1D`                | `BE 1D 05 00 ED`      | timeout 100 ms                                |
+| Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                       |
+| Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                       |
+| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | timeout 500 ms; `cfg` = 0..3                  |
+| Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                     |
+| Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                     |
+| Reboot `0xFF`                | `BE FF 05 00 ED`      | —                                             |
+| Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`         |
+
+## Device → host frames
+
+### Read response (`0x04`) — Confirmed on 25 addresses
+
+Logical frame length `plen = 13 + a`; padded to 1024.
+
+```
+offset:  0   1    2    3    4..7    8    9   10..(10+a-1)  (10+a) (11+a) (12+a)
+bytes:  BE  04  plLo plHi  addrLE  lenHi lenLo  payload[0..a-1] crcLo crcHi  ED
+```
+
+- Header is 10 bytes: `BE`, type `04`, `plen` LE, echoed address LE (4 B),
+  echoed data length BE (2 B).
+- Payload starts at offset 10, length `a = plen - 13`.
+- CRC-16/Modbus over bytes `0..plen-4` (`plen - 3` bytes), stored little-endian
+  at `plen-3..plen-2`.
+- `ED` at `plen-1`.
+- Bytes `plen..1023` are zero (confirmed for all 25 live responses).
+- Response type `0x01` is also accepted by the app parser (`a[1] === 1 || 4`)
+  but was not observed for RT reads (Unknown when used).
+
+Live example — firmware version read (`0x800701E8`, len 4), `plen = 17`:
+
+```
+be 04 11 00 e8 01 07 80 00 04 2b 00 00 00 97 21 ed  (+1007 zero bytes)
+                                      └ payload ┘ └CRC┘ ED
+```
+
+CRC over the 14 bytes `be..2b 00 00 00` = `0x2197` stored `97 21`.
+
+Live example — currentConfig read (`0x800701F0`, len 12), `plen = 25`:
+
+```
+be 04 19 00 f0 01 07 80 00 0c 01 00 00 00 00 00 00 00 00 00 00 00 98 89 ed
+```
+
+CRC = `0x8998`, stored `98 89`.
+
+### Telemetry frame (`0xFD`) — Confirmed
+
+Logical frame length `plen = 1001`; padded to 1024. Header is only **4 bytes**
+(different from `0x04` responses):
+
+```
+offset:  0   1    2    3    4..997         998   999   1000
+bytes:  BE  FD  E9   03   payload[994]     crcLo crcHi ED
+```
+
+- `E9 03` = 1001 little-endian.
+- Payload layout is described in
+  [../features/diagnostics-and-telemetry.md](../features/diagnostics-and-telemetry.md):
+  - bytes 4..165: 81 × `uint16 LE` raw key ADC values
+  - bytes 166..327: 81 × `uint16 LE` key heights in µm
+  - bytes 328..997: 4 more 81-value arrays + 11 trailing values (purpose
+    partially unknown; app ignores them).
+- CRC-16/Modbus over bytes `0..997` (998 bytes), stored LE at 998–999; `ED`
+  at 1000. Example captured CRC `0x45FE` → bytes `FE 45`; another frame
+  `0xE68F` → `8F E6`.
+- `plen = 979` variant (`D3 03`) is parsed by the app as 6 × 81 raw values
+  averaged per key (Documented, not observed).
+
+### Config-change notification (`0xC0`) — Documented
+
+Input handler for `heartbeatGetType = 0` checks:
+
+```
+t[0] == 0xBE && t[1] == 0xC0 && t[2] == 0x06 && t[3] == 0x00
+```
+
+and compares `t[4]` with the UI's selected config index; a mismatch triggers
+data reload. Exact remaining bytes / whether CRC/ED present are unverified
+(notification not triggered during read-only session). For `heartbeatGetType =
+1` devices the handler checks `t[1] === 0xC0` and uses `t[3]` instead.

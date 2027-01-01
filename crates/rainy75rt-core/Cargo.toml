@@ -5,8 +5,16 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+hardware-tests = []
+
 [dependencies]
 hidapi = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 thiserror = "2"
+tracing.workspace = true
+
+[[test]]
+name = "hardware"
+required-features = ["hardware-tests"]

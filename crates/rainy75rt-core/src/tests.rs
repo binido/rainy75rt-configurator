@@ -1,0 +1,570 @@
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use crate::client::{ClientConfig, Rainy75RtClient};
+use crate::error::{Error, TransportError};
+use crate::model::{BindMode, DynamicEffect, KeyMode, LedMode, RgbColor, SwitchType};
+use crate::protocol::crc::crc16_modbus;
+use crate::protocol::frame::{
+    InboundFrame, decode_input_report, encode_heartbeat_request, encode_read_request,
+};
+use crate::protocol::memory::{
+    REGION_AUTO_CALIB_ENABLE, REGION_BOT_VALUE, REGION_CURRENT_CONFIG, REGION_FIRMWARE_VERSION,
+    REGION_KEY_BIND_MODE, REGION_KEY_BODY, REGION_KEY_BOTTOM_DEAD, REGION_KEY_CONFIG_NAME,
+    REGION_KEY_DYNAMIC, REGION_KEY_MAP, REGION_KEY_MAP_COVER, REGION_KEY_MAP_FN,
+    REGION_KEY_NORMAL_PRESS, REGION_KEY_NORMAL_RETURN, REGION_KEY_PRESS, REGION_KEY_PRESS_PRO,
+    REGION_KEY_PROPERTY, REGION_KEY_RETURN, REGION_KEY_RGB, REGION_KEY_RGB_MODE,
+    REGION_KEY_RGB_PUBLIC, REGION_KEY_TOP_DEAD, REGION_TACTILE_LIGHT, REGION_TOP_VALUE,
+    decode_calibration_config, decode_firmware_version, decode_keymap_config,
+    decode_lighting_config, decode_performance_config, decode_profile_state, decode_switch_bodies,
+    primary_led_for_key,
+};
+use crate::protocol::{
+    FRAME_END, FRAME_START, KEY_COUNT, LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_READ,
+    OPCODE_TELEMETRY, REPORT_SIZE, TELEMETRY_1001_LEN,
+};
+use crate::transport::HidTransport;
+
+type ReadOutcome = Result<Option<[u8; REPORT_SIZE]>, TransportError>;
+
+struct MockTransport {
+    writes: Vec<[u8; REPORT_SIZE]>,
+    write_errors: VecDeque<Result<(), TransportError>>,
+    reads: VecDeque<ReadOutcome>,
+    closed: bool,
+}
+
+impl MockTransport {
+    fn new(reads: Vec<ReadOutcome>) -> Self {
+        Self {
+            writes: Vec::new(),
+            write_errors: VecDeque::new(),
+            reads: reads.into(),
+            closed: false,
+        }
+    }
+
+    fn with_write_results(
+        write_errors: Vec<Result<(), TransportError>>,
+        reads: Vec<ReadOutcome>,
+    ) -> Self {
+        Self {
+            writes: Vec::new(),
+            write_errors: write_errors.into(),
+            reads: reads.into(),
+            closed: false,
+        }
+    }
+}
+
+impl HidTransport for MockTransport {
+    fn write_report(&mut self, report: &[u8; REPORT_SIZE]) -> Result<(), TransportError> {
+        if self.closed {
+            return Err(TransportError::Closed);
+        }
+        self.writes.push(*report);
+        if let Some(res) = self.write_errors.pop_front() {
+            return res;
+        }
+        Ok(())
+    }
+
+    fn read_report_timeout(
+        &mut self,
+        _timeout: Duration,
+    ) -> Result<Option<[u8; REPORT_SIZE]>, TransportError> {
+        if self.closed {
+            return Err(TransportError::Closed);
+        }
+        self.reads.pop_front().unwrap_or(Ok(None))
+    }
+
+    fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+fn fast_config() -> ClientConfig {
+    ClientConfig {
+        read_timeout: Duration::from_millis(25),
+        telemetry_timeout: Duration::from_millis(25),
+        max_attempts: 3,
+        retry_delay: Duration::ZERO,
+    }
+}
+
+fn build_read_response(address: u32, payload: &[u8]) -> [u8; REPORT_SIZE] {
+    let mut report = [0u8; REPORT_SIZE];
+    let plen = 13 + payload.len();
+    report[0] = FRAME_START;
+    report[1] = OPCODE_READ;
+    report[2..4].copy_from_slice(&(plen as u16).to_le_bytes());
+    report[4..8].copy_from_slice(&address.to_le_bytes());
+    report[8..10].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+    report[10..10 + payload.len()].copy_from_slice(payload);
+    let crc = crc16_modbus(&report[..plen - 3]);
+    report[plen - 3..plen - 1].copy_from_slice(&crc.to_le_bytes());
+    report[plen - 1] = FRAME_END;
+    report
+}
+
+fn build_telemetry_report(raw_adc_base: u16, height_base: u16) -> [u8; REPORT_SIZE] {
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = OPCODE_TELEMETRY;
+    report[2..4].copy_from_slice(&(TELEMETRY_1001_LEN as u16).to_le_bytes());
+    for i in 0..KEY_COUNT {
+        let r_off = 4 + i * 2;
+        let h_off = 4 + KEY_COUNT * 2 + i * 2;
+        report[r_off..r_off + 2].copy_from_slice(&(raw_adc_base + i as u16).to_le_bytes());
+        report[h_off..h_off + 2].copy_from_slice(&(height_base + i as u16).to_le_bytes());
+    }
+    let crc = crc16_modbus(&report[..TELEMETRY_1001_LEN - 3]);
+    report[TELEMETRY_1001_LEN - 3..TELEMETRY_1001_LEN - 1].copy_from_slice(&crc.to_le_bytes());
+    report[TELEMETRY_1001_LEN - 1] = FRAME_END;
+    report
+}
+
+fn build_config_change_report(profile_index: u8) -> [u8; REPORT_SIZE] {
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = OPCODE_CONFIG_CHANGE;
+    report[2..4].copy_from_slice(&6u16.to_le_bytes());
+    report[4] = profile_index;
+    report[5] = FRAME_END;
+    report
+}
+
+/// Standard CRC-16/MODBUS check value and captured hardware frames match expected checksums.
+#[test]
+fn crc16_modbus_matches_standard_and_hardware_vectors() {
+    let cases: &[(&str, &[u8], u16)] = &[
+        ("standard check", b"123456789", 0x4B37),
+        (
+            "firmwareVersion capture",
+            &[
+                0xBE, 0x04, 0x11, 0x00, 0xE8, 0x01, 0x07, 0x80, 0x00, 0x04, 0x2B, 0x00, 0x00, 0x00,
+            ],
+            0x2197,
+        ),
+        (
+            "currentConfig capture",
+            &[
+                0xBE, 0x04, 0x19, 0x00, 0xF0, 0x01, 0x07, 0x80, 0x00, 0x0C, 0x01, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ],
+            0x8998,
+        ),
+        (
+            "tactile_light capture",
+            &[
+                0xBE, 0x04, 0x0E, 0x00, 0x8A, 0x0B, 0x08, 0x80, 0x00, 0x01, 0x00,
+            ],
+            0x598A,
+        ),
+        (
+            "key_dynamic capture",
+            &[
+                0xBE, 0x04, 0x12, 0x00, 0x78, 0x0B, 0x08, 0x80, 0x00, 0x05, 0x55, 0x90, 0xFF, 0x1E,
+                0x1A,
+            ],
+            0x3F45,
+        ),
+        (
+            "key_Rgb_public capture",
+            &[
+                0xBE, 0x04, 0x16, 0x00, 0x80, 0x0B, 0x08, 0x80, 0x00, 0x09, 0x01, 0x01, 0x01, 0x01,
+                0x00, 0x00, 0x00, 0x00, 0x01,
+            ],
+            0x7DDC,
+        ),
+    ];
+
+    for &(label, input, expected) in cases {
+        assert_eq!(crc16_modbus(input), expected, "vector failed: {label}");
+    }
+}
+
+/// Read and heartbeat encoders produce exact wire bytes zero-padded to 1024 bytes.
+#[test]
+fn frame_encoders_match_confirmed_wire_format() {
+    let fw_req = encode_read_request(REGION_FIRMWARE_VERSION.address, 4).unwrap();
+    assert_eq!(
+        &fw_req[..11],
+        &[
+            0xBE, 0x04, 0x0B, 0x00, 0xE8, 0x01, 0x07, 0x80, 0x00, 0x04, 0xED
+        ]
+    );
+    assert!(fw_req[11..].iter().all(|&b| b == 0));
+
+    let km_req = encode_read_request(REGION_KEY_MAP.address, 162).unwrap();
+    assert_eq!(
+        &km_req[..11],
+        &[
+            0xBE, 0x04, 0x0B, 0x00, 0x44, 0x01, 0x08, 0x80, 0x00, 0xA2, 0xED
+        ]
+    );
+
+    let hb_req = encode_heartbeat_request();
+    assert_eq!(&hb_req[..5], &[0xBE, 0x00, 0x05, 0x00, 0xED]);
+    assert!(hb_req[5..].iter().all(|&b| b == 0));
+}
+
+/// Read encoder rejects zero or oversized payload lengths.
+#[test]
+fn read_encoder_rejects_invalid_lengths() {
+    assert!(matches!(
+        encode_read_request(REGION_FIRMWARE_VERSION.address, 0),
+        Err(Error::InvalidParameter(_))
+    ));
+    assert!(matches!(
+        encode_read_request(REGION_FIRMWARE_VERSION.address, 1012),
+        Err(Error::InvalidParameter(_))
+    ));
+}
+
+/// Decoder accepts valid read response, telemetry, and config-change reports.
+#[test]
+fn decode_input_report_accepts_valid_frames() {
+    let read_report = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
+    assert_eq!(
+        decode_input_report(&read_report),
+        Ok(InboundFrame::ReadResponse {
+            opcode: OPCODE_READ,
+            address: 0x8007_01E8,
+            payload: vec![43, 0, 0, 0],
+        })
+    );
+
+    let telem_report = build_telemetry_report(30_000, 10);
+    match decode_input_report(&telem_report).unwrap() {
+        InboundFrame::Telemetry(frame) => {
+            assert_eq!(frame.raw_adc.len(), KEY_COUNT);
+            assert_eq!(frame.heights_um.len(), KEY_COUNT);
+            assert_eq!(frame.raw_adc[0], 30_000);
+            assert_eq!(frame.raw_adc[80], 30_080);
+            assert_eq!(frame.heights_um[0], 10);
+            assert_eq!(frame.heights_um[80], 90);
+        }
+        other => panic!("expected telemetry frame, got {other:?}"),
+    }
+
+    let cfg_report = build_config_change_report(2);
+    assert_eq!(
+        decode_input_report(&cfg_report),
+        Ok(InboundFrame::ConfigChanged { profile_index: 2 })
+    );
+}
+
+/// Decoder rejects truncated, bad-marker, bad-length, bad-CRC, and unknown-opcode reports.
+#[test]
+fn decode_input_report_rejects_malformed_and_corrupt_frames() {
+    assert!(matches!(
+        decode_input_report(&[0xBE, 0x04, 0x11]),
+        Err(Error::InvalidFrame(_))
+    ));
+
+    let mut bad_start = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
+    bad_start[0] = 0xAA;
+    assert!(matches!(
+        decode_input_report(&bad_start),
+        Err(Error::InvalidFrame(_))
+    ));
+
+    let mut bad_end = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
+    bad_end[16] = 0x00;
+    assert!(matches!(
+        decode_input_report(&bad_end),
+        Err(Error::InvalidFrame(_))
+    ));
+
+    let mut bad_crc = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
+    bad_crc[10] ^= 0x01;
+    assert!(matches!(
+        decode_input_report(&bad_crc),
+        Err(Error::ChecksumMismatch { .. })
+    ));
+
+    let mut mismatch_len = build_read_response(0x8007_01E8, &[43, 0, 0, 0]);
+    mismatch_len[9] = 0x05;
+    let fixed_crc = crc16_modbus(&mismatch_len[..14]);
+    mismatch_len[14..16].copy_from_slice(&fixed_crc.to_le_bytes());
+    assert!(matches!(
+        decode_input_report(&mismatch_len),
+        Err(Error::InvalidFrame(_))
+    ));
+
+    let mut unknown_op = [0u8; REPORT_SIZE];
+    unknown_op[0] = FRAME_START;
+    unknown_op[1] = 0x77;
+    unknown_op[2..4].copy_from_slice(&6u16.to_le_bytes());
+    unknown_op[5] = FRAME_END;
+    assert!(matches!(
+        decode_input_report(&unknown_op),
+        Err(Error::UnexpectedResponse(_))
+    ));
+}
+
+/// Client skips interleaved telemetry and config notifications until the matching read arrives.
+#[test]
+fn client_demultiplexes_interleaved_telemetry_and_retries_corrupt_frames() {
+    let mut corrupt = build_read_response(REGION_FIRMWARE_VERSION.address, &[43, 0, 0, 0]);
+    corrupt[10] ^= 0xFF;
+
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_telemetry_report(30_400, 0))),
+        Ok(Some(build_config_change_report(1))),
+        Ok(Some(corrupt)),
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[43, 0, 0, 0],
+        ))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let fw = client.read_firmware_version().unwrap();
+    assert_eq!(fw.display, "v0.0.43");
+    assert!(fw.update_available);
+    assert!(client.is_connected());
+}
+
+/// Client reports Timeout after exhausting configured retry attempts.
+#[test]
+fn client_times_out_after_max_attempts() {
+    let transport = MockTransport::new(vec![Ok(None), Ok(None), Ok(None)]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+
+    let err = client.read_firmware_version().unwrap_err();
+    assert_eq!(
+        err,
+        Error::Timeout {
+            attempts: 3,
+            timeout_ms: 25,
+        }
+    );
+    assert!(client.is_connected());
+}
+
+/// Unexpected disconnect closes the client and rejects subsequent operations with NotConnected.
+#[test]
+fn client_marks_disconnected_on_unexpected_disconnect() {
+    let transport = MockTransport::with_write_results(
+        vec![Ok(())],
+        vec![Err(TransportError::Disconnected("ENODEV".to_owned()))],
+    );
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+
+    assert!(matches!(
+        client.read_firmware_version(),
+        Err(Error::DeviceDisconnected(_))
+    ));
+    assert!(!client.is_connected());
+    assert_eq!(client.read_firmware_version(), Err(Error::NotConnected));
+}
+
+/// Permission errors during transport writes surface as PermissionDenied.
+#[test]
+fn client_surfaces_permission_error_on_write() {
+    let transport = MockTransport::with_write_results(
+        vec![Err(TransportError::PermissionDenied("EACCES".to_owned()))],
+        vec![],
+    );
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+
+    assert!(matches!(
+        client.read_firmware_version(),
+        Err(Error::PermissionDenied(_))
+    ));
+}
+
+/// Heartbeat telemetry sample returns the first valid telemetry frame and ignores read frames.
+#[test]
+fn client_samples_heartbeat_telemetry() {
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[43, 0, 0, 0],
+        ))),
+        Ok(Some(build_telemetry_report(30_500, 12))),
+    ]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+
+    let frame = client.sample_telemetry().unwrap();
+    assert_eq!(frame.raw_adc[0], 30_500);
+    assert_eq!(frame.heights_um[0], 12);
+}
+
+/// Configuration decoders accurately convert firmware, profiles, keymaps, performance, lighting, and calibration.
+#[test]
+fn configuration_decoders_convert_live_hardware_values() {
+    let fw = decode_firmware_version(&[43, 0, 0, 0]).unwrap();
+    assert_eq!(fw.major, 0);
+    assert_eq!(fw.minor, 0);
+    assert_eq!(fw.patch, 43);
+    assert_eq!(fw.packed, 43);
+    assert!(fw.update_available);
+
+    let mut names = vec![0u8; 256];
+    names[0..3].copy_from_slice(b"Mac");
+    names[64..71].copy_from_slice(b"Windows");
+    let profiles = decode_profile_state(&[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], &names).unwrap();
+    assert_eq!(profiles.active_index, 1);
+    assert!(!profiles.config3_enabled);
+    assert!(profiles.config4_enabled);
+    assert_eq!(profiles.profiles[0].name, "Mac");
+    assert_eq!(profiles.profiles[1].name, "Windows");
+    assert!(profiles.profiles[1].active);
+    assert!(!profiles.profiles[2].enabled);
+    assert!(profiles.profiles[3].enabled);
+
+    let mut main_map = vec![0u8; KEY_COUNT * 2];
+    main_map[0..2].copy_from_slice(&41i16.to_le_bytes()); // Esc
+    main_map[59 * 2..59 * 2 + 2].copy_from_slice(&(-7i16).to_le_bytes()); // LShift
+    let mut fn_map = vec![0u8; KEY_COUNT * 2];
+    for i in 0..KEY_COUNT {
+        fn_map[i * 2..i * 2 + 2].copy_from_slice(&1000i16.to_le_bytes());
+    }
+    fn_map[0..2].copy_from_slice(&319i16.to_le_bytes()); // 5sReset
+    let socd_map = fn_map.clone();
+    let mut bind_modes = vec![0u8; KEY_COUNT];
+    bind_modes[1] = 1;
+    bind_modes[2] = 2;
+
+    let km = decode_keymap_config(&main_map, &fn_map, &socd_map, &bind_modes).unwrap();
+    assert_eq!(km.keys[0].main_label, "Esc");
+    assert_eq!(km.keys[0].fn_label, "5sReset");
+    assert!(km.keys[0].fn_fixed);
+    assert_eq!(km.keys[59].main_code, -7);
+    assert_eq!(km.keys[59].main_label, "LShift");
+    assert_eq!(km.keys[1].bind_mode, BindMode::Combo);
+    assert_eq!(km.keys[2].bind_mode, BindMode::Dks);
+
+    let mut prop = vec![0u8; KEY_COUNT];
+    prop[32] = 1; // W -> RT
+    prop[46] = 2; // A -> RT-Pro
+    let u16_region = |val: u16| -> Vec<u8> {
+        (0..KEY_COUNT)
+            .flat_map(|_| val.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let perf = decode_performance_config(
+        &prop,
+        &u16_region(1600),
+        &u16_region(800),
+        &u16_region(50),
+        &u16_region(30),
+        &u16_region(1000),
+        &u16_region(0),
+        &u16_region(1000),
+    )
+    .unwrap();
+    assert_eq!(perf.modes[0], KeyMode::Normal);
+    assert_eq!(perf.modes[32], KeyMode::RapidTrigger);
+    assert_eq!(perf.modes[46], KeyMode::RapidTriggerPro);
+    assert_eq!(perf.normal_press_um[0], 1600);
+    assert_eq!(perf.rt_press_um[32], 50);
+
+    let switches = decode_switch_bodies(&u16_region(1)).unwrap();
+    assert_eq!(switches[0], SwitchType::Magneto);
+    assert_eq!(switches[0].travel_um(), Some(3375));
+
+    let mut rgb = vec![0xFFu8; LED_COUNT * 3];
+    // Key 0 maps to LED 14 (serpentine row 0); spacebar key 75 maps to middle LED 77.
+    rgb[14 * 3..14 * 3 + 3].copy_from_slice(&[10, 20, 30]);
+    rgb[77 * 3..77 * 3 + 3].copy_from_slice(&[40, 50, 60]);
+    let mut rgb_mode = vec![0u8; LED_COUNT];
+    rgb_mode[14] = 1;
+    let lighting = decode_lighting_config(
+        &rgb,
+        &rgb_mode,
+        &[1, 1, 1, 1, 0x2C, 0x01, 0, 0, 1], // 300s sleep
+        &[85, 144, 255, 30, 26],
+        &[0],
+    )
+    .unwrap();
+    assert!(lighting.enabled);
+    assert_eq!(lighting.sleep_timeout_secs, 300);
+    assert_eq!(
+        lighting.effect,
+        DynamicEffect {
+            raw_byte: 85,
+            option_id: Some(21),
+            name: "RGB Marquee".to_owned(),
+        }
+    );
+    assert_eq!(primary_led_for_key(0), Some(14));
+    assert_eq!(primary_led_for_key(75), Some(77));
+    assert_eq!(lighting.per_key[0].mode, LedMode::Static);
+    assert_eq!(
+        lighting.per_key[0].color,
+        RgbColor {
+            r: 10,
+            g: 20,
+            b: 30
+        }
+    );
+    assert_eq!(
+        lighting.per_key[75].color,
+        RgbColor {
+            r: 40,
+            g: 50,
+            b: 60
+        }
+    );
+
+    let calib = decode_calibration_config(&[1], &u16_region(30_500), &u16_region(19_000)).unwrap();
+    assert!(calib.auto_calibration_enabled);
+    assert_eq!(calib.top_adc[0], 30_500);
+    assert_eq!(calib.bottom_adc[0], 19_000);
+}
+
+/// Full read-only snapshot reads all 23 startup/calibration regions in deterministic sequence.
+#[test]
+fn client_reads_full_snapshot_across_all_confirmed_regions() {
+    let u16_fill =
+        |val: u16| -> Vec<u8> { (0..KEY_COUNT).flat_map(|_| val.to_le_bytes()).collect() };
+    let mut names = vec![0u8; 256];
+    names[64..71].copy_from_slice(b"Windows");
+
+    let responses = vec![
+        build_read_response(REGION_FIRMWARE_VERSION.address, &[43, 0, 0, 0]),
+        build_read_response(
+            REGION_CURRENT_CONFIG.address,
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        build_read_response(REGION_KEY_CONFIG_NAME.address, &names),
+        build_read_response(REGION_KEY_MAP.address, &u16_fill(41)),
+        build_read_response(REGION_KEY_MAP_FN.address, &u16_fill(1000)),
+        build_read_response(REGION_KEY_MAP_COVER.address, &u16_fill(1000)),
+        build_read_response(REGION_KEY_BIND_MODE.address, &[0u8; KEY_COUNT]),
+        build_read_response(REGION_KEY_PROPERTY.address, &[0u8; KEY_COUNT]),
+        build_read_response(REGION_KEY_NORMAL_PRESS.address, &u16_fill(1600)),
+        build_read_response(REGION_KEY_NORMAL_RETURN.address, &u16_fill(800)),
+        build_read_response(REGION_KEY_PRESS.address, &u16_fill(50)),
+        build_read_response(REGION_KEY_RETURN.address, &u16_fill(30)),
+        build_read_response(REGION_KEY_TOP_DEAD.address, &u16_fill(1000)),
+        build_read_response(REGION_KEY_BOTTOM_DEAD.address, &u16_fill(0)),
+        build_read_response(REGION_KEY_PRESS_PRO.address, &u16_fill(1000)),
+        build_read_response(REGION_KEY_BODY.address, &u16_fill(1)),
+        build_read_response(REGION_KEY_RGB.address, &[0xFFu8; LED_COUNT * 3]),
+        build_read_response(REGION_KEY_RGB_MODE.address, &[0u8; LED_COUNT]),
+        build_read_response(REGION_KEY_RGB_PUBLIC.address, &[1, 1, 1, 1, 0, 0, 0, 0, 1]),
+        build_read_response(REGION_KEY_DYNAMIC.address, &[85, 144, 255, 30, 26]),
+        build_read_response(REGION_TACTILE_LIGHT.address, &[0]),
+        build_read_response(REGION_AUTO_CALIB_ENABLE.address, &[1]),
+        build_read_response(REGION_TOP_VALUE.address, &u16_fill(30_500)),
+        build_read_response(REGION_BOT_VALUE.address, &u16_fill(19_000)),
+    ];
+
+    let transport = MockTransport::new(responses.into_iter().map(|r| Ok(Some(r))).collect());
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let snapshot = client.read_full_snapshot().unwrap();
+
+    assert_eq!(snapshot.firmware.display, "v0.0.43");
+    assert_eq!(snapshot.profiles.active_index, 1);
+    assert_eq!(snapshot.keymap.keys.len(), KEY_COUNT);
+    assert_eq!(snapshot.performance.modes.len(), KEY_COUNT);
+    assert_eq!(snapshot.switches.len(), KEY_COUNT);
+    assert_eq!(snapshot.lighting.per_key.len(), KEY_COUNT);
+    assert!(snapshot.calibration.auto_calibration_enabled);
+}

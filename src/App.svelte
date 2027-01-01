@@ -1,10 +1,147 @@
 <script lang="ts">
-  import { m } from "./paraglide/messages.js";
+  import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import {
+    AlertCircle,
+    Cpu,
+    Keyboard,
+    Plug,
+    RefreshCw,
+    SlidersHorizontal,
+    Sun,
+    Unplug,
+  } from "@lucide/svelte";
+  import { m } from "./paraglide/messages.js";
+  import { getLocale, setLocale } from "./paraglide/runtime.js";
+  import {
+    connectDevice,
+    detectDevices,
+    disconnectDevice,
+    getConnectionStatus,
+    getDeviceInfo,
+    isDesktopRuntime,
+    normalizeIpcError,
+    readDeviceConfig,
+  } from "$lib/ipc.js";
+  import {
+    countKeyModes,
+    countSwitches,
+    formatHex16,
+    formatHex8,
+    formatIntRange,
+    formatSleepTimeout,
+    formatUmAsMm,
+    formatUmRange,
+    modeLabel,
+    summarizeKeymap,
+    switchLabel,
+  } from "$lib/format.js";
+  import type {
+    ConnectionStatus,
+    DetectedDevice,
+    DeviceSnapshot,
+    IpcError,
+  } from "$lib/types.js";
 
   const prefersDark = new MediaQuery("prefers-color-scheme: dark");
   $effect(() => {
     document.documentElement.classList.toggle("dark", prefersDark.current);
+  });
+
+  const inDesktop = isDesktopRuntime();
+  let locale = $state(getLocale());
+  let busy = $state(false);
+  let devices = $state<DetectedDevice[]>([]);
+  let status = $state<ConnectionStatus>({
+    connected: false,
+    device: null,
+    summary: null,
+  });
+  let snapshot = $state<DeviceSnapshot | null>(null);
+  let error = $state<IpcError | null>(null);
+  let showAllKeys = $state(false);
+
+  const activeSummary = $derived(status.connected ? status.summary : null);
+  const modeCounts = $derived(
+    snapshot ? countKeyModes(snapshot.performance.modes) : null,
+  );
+  const switchSummary = $derived(
+    snapshot ? countSwitches(snapshot.switches) : [],
+  );
+  const keymapSummary = $derived(
+    snapshot ? summarizeKeymap(snapshot.keymap.keys) : null,
+  );
+
+  function toggleLocale() {
+    const next = locale === "en" ? "ru" : "en";
+    locale = next;
+    setLocale(next, { reload: true });
+  }
+
+  async function runAction(action: () => Promise<void>) {
+    busy = true;
+    error = null;
+    try {
+      await action();
+    } catch (err) {
+      error = normalizeIpcError(err);
+      if (
+        error.code === "device_disconnected" ||
+        error.code === "not_connected"
+      ) {
+        status = { connected: false, device: null, summary: null };
+        snapshot = null;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleRefreshDevices() {
+    await runAction(async () => {
+      devices = await detectDevices();
+      status = await getConnectionStatus();
+      if (!status.connected) {
+        snapshot = null;
+      }
+    });
+  }
+
+  async function handleConnect(path?: string) {
+    await runAction(async () => {
+      status = await connectDevice(path);
+      snapshot = await readDeviceConfig();
+    });
+  }
+
+  async function handleDisconnect() {
+    await runAction(async () => {
+      status = await disconnectDevice();
+      snapshot = null;
+    });
+  }
+
+  async function handleRefreshInfo() {
+    await runAction(async () => {
+      const summary = await getDeviceInfo();
+      status = {
+        connected: true,
+        device: summary.device,
+        summary,
+      };
+    });
+  }
+
+  async function handleReadConfig() {
+    await runAction(async () => {
+      snapshot = await readDeviceConfig();
+    });
+  }
+
+  onMount(() => {
+    if (inDesktop) {
+      void handleRefreshDevices();
+    }
   });
 </script>
 
@@ -12,6 +149,525 @@
   <title>{m.app_title()}</title>
 </svelte:head>
 
-<main class="grid min-h-screen place-items-center p-6 text-center">
-  <h1 class="text-2xl font-semibold tracking-tight">{m.app_title()}</h1>
-</main>
+<div class="mx-auto flex min-h-screen max-w-5xl flex-col gap-5 p-6">
+  <header
+    class="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4"
+  >
+    <div>
+      <div class="flex items-center gap-2.5">
+        <Keyboard class="size-5 text-foreground" />
+        <h1 class="text-xl font-semibold tracking-tight">{m.app_title()}</h1>
+        <span
+          class="rounded-md border border-border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground"
+        >
+          {m.read_only_badge()}
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-muted-foreground">{m.app_subtitle()}</p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <span
+        class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+          status.connected
+            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            : "border-border bg-muted text-muted-foreground"
+        }`}
+      >
+        <span
+          class={`size-2 rounded-full ${
+            status.connected ? "bg-emerald-500" : "bg-muted-foreground/50"
+          }`}
+        ></span>
+        {busy
+          ? m.status_busy()
+          : status.connected
+            ? m.status_connected()
+            : m.status_disconnected()}
+      </span>
+
+      <button
+        type="button"
+        class="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground hover:bg-accent"
+        onclick={toggleLocale}
+      >
+        {locale.toUpperCase()}
+      </button>
+
+      {#if inDesktop}
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          disabled={busy}
+          onclick={handleRefreshDevices}
+        >
+          <RefreshCw class="size-3.5" />
+          {m.action_refresh_devices()}
+        </button>
+
+        {#if status.connected}
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+            disabled={busy}
+            onclick={handleDisconnect}
+          >
+            <Unplug class="size-3.5" />
+            {m.action_disconnect()}
+          </button>
+        {/if}
+      {/if}
+    </div>
+  </header>
+
+  {#if !inDesktop}
+    <section class="rounded-lg border border-border bg-card p-4 text-sm">
+      <div class="flex items-start gap-2.5">
+        <AlertCircle class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div>
+          <h2 class="font-medium">{m.runtime_browser_notice_title()}</h2>
+          <p class="mt-1 text-muted-foreground">
+            {m.runtime_browser_notice_body()}
+          </p>
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  {#if error}
+    <section
+      role="alert"
+      class="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+    >
+      <div class="flex items-start gap-2.5">
+        <AlertCircle class="mt-0.5 size-4 shrink-0" />
+        <div>
+          <p class="font-medium">
+            {m.error_prefix()} ({error.code}): {error.message}
+          </p>
+          {#if error.hint}
+            <p class="mt-1 text-xs opacity-90">{error.hint}</p>
+          {/if}
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  {#if inDesktop}
+    <section class="rounded-lg border border-border bg-card p-4">
+      <h2 class="text-sm font-semibold">{m.section_devices()}</h2>
+
+      {#if devices.length === 0}
+        <p class="mt-2 text-sm text-muted-foreground">{m.devices_empty()}</p>
+      {:else}
+        <div class="mt-3 flex flex-col gap-2">
+          {#each devices as dev (dev.path)}
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background p-3 text-sm"
+            >
+              <div class="space-y-0.5">
+                <p class="font-medium">
+                  {dev.product ?? "Rainy 75 RT"}
+                  <span class="font-normal text-muted-foreground">
+                    ({dev.manufacturer ?? "Wob Lab"})
+                  </span>
+                </p>
+                <p class="font-mono text-xs text-muted-foreground">
+                  {formatHex16(dev.vendorId)}:{formatHex16(dev.productId)} · IF {dev.interfaceNumber}
+                  · 0x{formatHex16(dev.usagePage)}:0x{formatHex16(dev.usage)} · {dev.path}
+                </p>
+              </div>
+
+              {#if status.connected && status.device?.path === dev.path}
+                <span
+                  class="text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                >
+                  {m.status_connected()}
+                </span>
+              {:else}
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  disabled={busy}
+                  onclick={() => handleConnect(dev.path)}
+                >
+                  <Plug class="size-3.5" />
+                  {m.action_connect()}
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    {#if activeSummary}
+      <section class="rounded-lg border border-border bg-card p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            <Cpu class="size-4" />
+            {m.section_device_info()}
+          </h2>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+              disabled={busy}
+              onclick={handleRefreshInfo}
+            >
+              {m.action_refresh_info()}
+            </button>
+            <button
+              type="button"
+              class="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              disabled={busy}
+              onclick={handleReadConfig}
+            >
+              {m.action_read_config()}
+            </button>
+          </div>
+        </div>
+
+        <dl
+          class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2"
+        >
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_product()}</dt>
+            <dd class="font-medium">
+              {activeSummary.device.product ?? "Rainy 75 RT"}
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_manufacturer()}</dt>
+            <dd class="font-medium">
+              {activeSummary.device.manufacturer ?? "Wob Lab"}
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_usb_id()}</dt>
+            <dd class="font-mono">
+              {formatHex16(activeSummary.device.vendorId)}:{formatHex16(
+                activeSummary.device.productId,
+              )}
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_serial()}</dt>
+            <dd class="font-mono">
+              {activeSummary.device.serialNumber ?? "-"}
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_interface()}</dt>
+            <dd class="font-mono">
+              IF {activeSummary.device.interfaceNumber} (0x{formatHex16(
+                activeSummary.device.usagePage,
+              )}:0x{formatHex16(activeSummary.device.usage)})
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_path()}</dt>
+            <dd class="font-mono text-xs">{activeSummary.device.path}</dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_firmware()}</dt>
+            <dd class="font-mono">
+              {activeSummary.firmware.display}
+              <span class="ml-1.5 font-sans text-xs text-muted-foreground">
+                ({activeSummary.firmware.updateAvailable
+                  ? m.firmware_update_available()
+                  : m.firmware_up_to_date()})
+              </span>
+            </dd>
+          </div>
+          <div
+            class="flex justify-between gap-2 border-b border-border/60 py-1"
+          >
+            <dt class="text-muted-foreground">{m.label_active_profile()}</dt>
+            <dd class="font-medium">
+              #{activeSummary.activeProfileIndex + 1}
+              {activeSummary.activeProfileName}
+            </dd>
+          </div>
+        </dl>
+      </section>
+    {/if}
+
+    {#if snapshot}
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <section class="rounded-lg border border-border bg-card p-4">
+          <h2 class="text-sm font-semibold">{m.section_profiles()}</h2>
+          <ul class="mt-3 space-y-2 text-sm">
+            {#each snapshot.profiles.profiles as slot (slot.index)}
+              <li
+                class="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2"
+              >
+                <span class="font-medium">#{slot.index + 1} {slot.name}</span>
+                <div class="flex items-center gap-1.5 text-xs">
+                  {#if slot.active}
+                    <span
+                      class="rounded bg-primary px-1.5 py-0.5 text-primary-foreground"
+                    >
+                      {m.profile_active()}
+                    </span>
+                  {/if}
+                  <span
+                    class="rounded border border-border px-1.5 py-0.5 text-muted-foreground"
+                  >
+                    {slot.enabled ? m.profile_enabled() : m.profile_disabled()}
+                  </span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
+
+        <section class="rounded-lg border border-border bg-card p-4">
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            <SlidersHorizontal class="size-4" />
+            {m.section_performance()}
+          </h2>
+          {#if modeCounts}
+            <dl class="mt-3 space-y-2 text-sm">
+              <div
+                class="flex justify-between gap-2 border-b border-border/60 py-1"
+              >
+                <dt class="text-muted-foreground">{m.label_modes()}</dt>
+                <dd class="font-mono text-xs">
+                  Normal {modeCounts.normal} · RT {modeCounts.rt} · RT-Pro {modeCounts.rtPro}
+                </dd>
+              </div>
+              <div
+                class="flex justify-between gap-2 border-b border-border/60 py-1"
+              >
+                <dt class="text-muted-foreground">
+                  {m.label_normal_actuation()}
+                </dt>
+                <dd class="font-mono text-xs">
+                  {formatUmRange(snapshot.performance.normalPressUm)} /
+                  {formatUmRange(snapshot.performance.normalReturnUm)}
+                </dd>
+              </div>
+              <div
+                class="flex justify-between gap-2 border-b border-border/60 py-1"
+              >
+                <dt class="text-muted-foreground">
+                  {m.label_rt_sensitivity()}
+                </dt>
+                <dd class="font-mono text-xs">
+                  {formatUmRange(snapshot.performance.rtPressUm)} /
+                  {formatUmRange(snapshot.performance.rtReturnUm)}
+                </dd>
+              </div>
+              <div
+                class="flex justify-between gap-2 border-b border-border/60 py-1"
+              >
+                <dt class="text-muted-foreground">{m.label_dead_zones()}</dt>
+                <dd class="font-mono text-xs">
+                  {formatUmRange(snapshot.performance.topDeadZoneUm)} /
+                  {formatUmRange(snapshot.performance.bottomDeadZoneUm)}
+                </dd>
+              </div>
+              <div class="flex justify-between gap-2 py-1">
+                <dt class="text-muted-foreground">
+                  {m.label_rt_pro_initial()}
+                </dt>
+                <dd class="font-mono text-xs">
+                  {formatUmRange(snapshot.performance.rtProInitialPressUm)}
+                </dd>
+              </div>
+            </dl>
+          {/if}
+        </section>
+
+        <section class="rounded-lg border border-border bg-card p-4">
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            <Sun class="size-4" />
+            {m.section_lighting()}
+          </h2>
+          <dl class="mt-3 space-y-2 text-sm">
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_backlight()}</dt>
+              <dd class="font-medium">
+                {snapshot.lighting.enabled ? m.value_on() : m.value_off()}
+              </dd>
+            </div>
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_effect()}</dt>
+              <dd class="font-mono text-xs">
+                {snapshot.lighting.effect.name} (0x{formatHex8(
+                  snapshot.lighting.effect.rawByte,
+                )})
+              </dd>
+            </div>
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_hsv_speed()}</dt>
+              <dd class="font-mono text-xs">
+                H {snapshot.lighting.hue} · S {snapshot.lighting.saturation} · V {snapshot
+                  .lighting.brightness}/40 · Spd {snapshot.lighting.speed}
+              </dd>
+            </div>
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_indicators()}</dt>
+              <dd class="font-mono text-xs">
+                Caps {snapshot.lighting.capsIndicator
+                  ? m.value_on()
+                  : m.value_off()} · Fn {snapshot.lighting.fnIndicator
+                  ? m.value_on()
+                  : m.value_off()} · Win {snapshot.lighting.winLockIndicator
+                  ? m.value_on()
+                  : m.value_off()} · Tactile {snapshot.lighting.tactileLight
+                  ? m.value_on()
+                  : m.value_off()}
+              </dd>
+            </div>
+            <div class="flex justify-between gap-2 py-1">
+              <dt class="text-muted-foreground">{m.label_sleep_timeout()}</dt>
+              <dd class="font-mono text-xs">
+                {formatSleepTimeout(
+                  snapshot.lighting.sleepTimeoutSecs,
+                  m.value_never(),
+                )}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="rounded-lg border border-border bg-card p-4">
+          <h2 class="text-sm font-semibold">
+            {m.section_switches_calibration()}
+          </h2>
+          <dl class="mt-3 space-y-2 text-sm">
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_switches()}</dt>
+              <dd class="text-right text-xs">
+                {#each switchSummary as item (item.label)}
+                  <div>{item.label}: {item.count}</div>
+                {/each}
+              </dd>
+            </div>
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">
+                {m.label_auto_calibration()}
+              </dt>
+              <dd class="font-medium">
+                {snapshot.calibration.autoCalibrationEnabled
+                  ? m.value_on()
+                  : m.value_off()}
+              </dd>
+            </div>
+            <div
+              class="flex justify-between gap-2 border-b border-border/60 py-1"
+            >
+              <dt class="text-muted-foreground">{m.label_adc_top()}</dt>
+              <dd class="font-mono text-xs">
+                {formatIntRange(snapshot.calibration.topAdc)}
+              </dd>
+            </div>
+            <div class="flex justify-between gap-2 py-1">
+              <dt class="text-muted-foreground">{m.label_adc_bottom()}</dt>
+              <dd class="font-mono text-xs">
+                {formatIntRange(snapshot.calibration.bottomAdc)}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <section class="rounded-lg border border-border bg-card p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold">{m.section_keymap()}</h2>
+            {#if keymapSummary}
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {m.label_keymap_summary()}: {keymapSummary.fnBindings} /
+                {keymapSummary.socdOverrides} / {keymapSummary.comboKeys} /
+                {keymapSummary.dksKeys}
+              </p>
+            {/if}
+          </div>
+          <button
+            type="button"
+            class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+            onclick={() => (showAllKeys = !showAllKeys)}
+          >
+            {showAllKeys ? m.action_hide_all_keys() : m.action_show_all_keys()}
+          </button>
+        </div>
+
+        {#if showAllKeys}
+          <div
+            class="mt-3 max-h-80 overflow-auto rounded-md border border-border"
+          >
+            <table class="w-full text-left font-mono text-xs">
+              <thead class="sticky top-0 bg-muted text-muted-foreground">
+                <tr>
+                  <th class="px-2.5 py-1.5">{m.col_index()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_main()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_fn()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_mode()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_normal_press()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_rt_press()}</th>
+                  <th class="px-2.5 py-1.5">{m.col_switch()}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border/60 bg-background">
+                {#each snapshot.keymap.keys as key (key.index)}
+                  <tr>
+                    <td class="px-2.5 py-1 text-muted-foreground">
+                      {key.index}
+                    </td>
+                    <td class="px-2.5 py-1 font-medium">{key.mainLabel}</td>
+                    <td class="px-2.5 py-1">
+                      {key.fnLabel}{key.fnFixed ? " *" : ""}
+                    </td>
+                    <td class="px-2.5 py-1">
+                      {modeLabel(snapshot.performance.modes[key.index])}
+                    </td>
+                    <td class="px-2.5 py-1">
+                      {formatUmAsMm(
+                        snapshot.performance.normalPressUm[key.index],
+                      )}
+                    </td>
+                    <td class="px-2.5 py-1">
+                      {formatUmAsMm(snapshot.performance.rtPressUm[key.index])}
+                    </td>
+                    <td class="px-2.5 py-1">
+                      {switchLabel(snapshot.switches[key.index])}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {/if}
+</div>

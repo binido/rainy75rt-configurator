@@ -5,11 +5,20 @@ This project is unofficial and is not affiliated with or endorsed by WOBKEY.
 
 ## Status
 
-Initial scaffold only. The app displays a localized title and follows the system
-color scheme. The CLI provides help and version information. Neither program
-accesses the keyboard. No protocol or configuration features are implemented.
+Phase 0–2 complete on Linux (read-only). Full clean-room configurator and
+protocol research is documented in `docs/research/`, along with
+`docs/architecture.md` and `docs/roadmap.md`.
 
-Target platforms are Linux and Windows on x86_64 and macOS on ARM64 and x86_64.
+`rainy75rt-core`, `rainy75rt-cli`, the Tauri backend, and the diagnostic
+Svelte 5 UI support Rainy 75 RT (`0x36B0:0x352F`) HID discovery, serialized
+read-only protocol communication with CRC-16/MODBUS validation, firmware and
+profile inspection, and full configuration readback (keymaps, Hall-effect
+performance, switch bodies, RGB lighting, and calibration bounds). Write,
+save, calibration, reset, and firmware update commands are intentionally not
+implemented yet.
+
+Hardware verification so far covers Linux x86_64 only; Windows and macOS
+builds have not been verified on physical hardware yet.
 
 ## Development
 
@@ -25,23 +34,25 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-| Command                                | Purpose                                                                          |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
-| `pnpm dev`                             | Start Vite without Tauri                                                         |
-| `pnpm check`                           | Generate translations, check Svelte and TypeScript, and check the Rust workspace |
-| `pnpm lint`                            | Run ESLint and Clippy                                                            |
-| `pnpm format` / `pnpm format:check`    | Apply or check Prettier and rustfmt                                              |
-| `pnpm test`                            | Run Vitest and workspace tests                                                   |
-| `pnpm build`                           | Build the frontend in `dist/`                                                    |
-| `pnpm build:desktop`                   | Build the desktop executable in `target/release/` without installers             |
-| `cargo run -p rainy75rt-cli -- --help` | Show CLI help                                                                    |
+| Command                                                                  | Purpose                                                                          |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `pnpm dev`                                                               | Start Vite without Tauri                                                         |
+| `pnpm check`                                                             | Generate translations, check Svelte and TypeScript, and check the Rust workspace |
+| `pnpm lint`                                                              | Run ESLint and Clippy                                                            |
+| `pnpm format` / `pnpm format:check`                                      | Apply or check Prettier and rustfmt                                              |
+| `pnpm test`                                                              | Run Vitest and workspace tests                                                   |
+| `pnpm build`                                                             | Build the frontend in `dist/`                                                    |
+| `pnpm build:desktop`                                                     | Build the desktop executable in `target/release/` without installers             |
+| `cargo run -p rainy75rt-cli -- detect`                                   | Detect connected Rainy 75 RT interfaces                                          |
+| `cargo run -p rainy75rt-cli -- diagnose`                                 | Run non-destructive read-only diagnostics against connected keyboard             |
+| `cargo test -p rainy75rt-core --features hardware-tests --test hardware` | Run opt-in read-only hardware integration test                                   |
 
 ## Layout
 
-- `crates/rainy75rt-core/` — Tauri-independent library reserved for the protocol.
-- `crates/rainy75rt-cli/` — diagnostic CLI entry point.
-- `src-tauri/` — desktop entry point and Tauri configuration.
-- `src/` — Svelte 5 frontend, Tailwind CSS and shadcn-svelte utilities.
+- `crates/rainy75rt-core/` — Tauri-independent HID transport, protocol codec, and read-only client.
+- `crates/rainy75rt-cli/` — standalone diagnostic CLI (`detect`, `info`, `check`, `read-config`, `diagnose`).
+- `src-tauri/` — desktop entry point, serialized session state, and typed IPC commands.
+- `src/` — Svelte 5 frontend, Tailwind CSS, shadcn-svelte tokens, and Paraglide JS localization.
 - `messages/` — English (default) and Russian messages. Paraglide reads the
   optional `PARAGLIDE_LOCALE` local storage key on startup.
-- `docs/protocol/` — reserved for future protocol documentation.
+- `docs/` — architecture (`architecture.md`), roadmap (`roadmap.md`), and clean-room research (`research/`).

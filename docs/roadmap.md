@@ -1,0 +1,266 @@
+# Roadmap — Rainy 75 RT Configurator
+
+Goal: achieve 100% functional parity with the official legacy WOB驱动 `0.2.2`
+configurator for the WOBKEY Rainy 75 RT (`0x36B0:0x352F`) as an independent,
+clean-room, cross-platform desktop application.
+
+All Feature IDs reference [docs/research/feature-matrix.md](research/feature-matrix.md).
+Confirmed-absent features on Rainy 75 RT (macros `F-KEY-11`, custom switch
+bodies `F-SW-04`, SOCD priority `F-SOCD-03`, logo/border/matrix RGB `F-RGB-17`,
+FTL/anti-disconnect/sleep settings `F-SYS-09`/`F-SYS-10`/`F-SYS-12`) are
+explicitly excluded from parity targets so scope stays accurate to real
+hardware.
+
+---
+
+## Phase 0 — Research & Documentation (Complete for Read-Only Scope)
+
+**Priority:** P0 | **Dependencies:** None
+
+### Tasks
+
+- [x] Identify live configurator split (`WOBHub 2.0.16` vs legacy `WOB驱动 0.2.2` at `/legacy/index.html`) — `F-DEV-03`, `F-DEV-04`
+- [x] Catalog all 115 feature IDs and confirm Rainy 75 RT capability gates — `docs/research/feature-inventory.md`, `docs/research/feature-matrix.md`
+- [x] Reverse-engineer address-based HID protocol, CRC-16/MODBUS checksum, and 25-region memory map via REA — `docs/research/protocol/*`
+- [x] Verify all 25 read regions, heartbeat `0x00`, `0xFD` telemetry stream, and Linux `hidraw` Report-ID-0 framing on physical hardware — `docs/research/testing/hardware-results.md`
+- [x] Document architecture and phased roadmap — `docs/architecture.md`, `docs/roadmap.md`
+
+### Technical Risks & Remaining Research Gaps
+
+- Write acknowledgement frame (`0x01` vs `0x04`), profile banking internals,
+  `0x1D` serial payload, `0x74` NetBar status, and `0xFE` calibration stream
+  remain `Documented` (not sent under read-only policy) until Phase 3/6 consent.
+
+### Exit Criteria
+
+- Complete clean-room specs in `docs/research/` with confidence labels and
+  zero copied vendor code, assets, or secrets.
+
+---
+
+## Phase 1 — Device Detection & HID Transport (Complete on Linux)
+
+**Priority:** P0 | **Dependencies:** Phase 0
+
+### Tasks
+
+- [x] Implement Rainy 75 RT device enumeration (`0x36B0:0x352F`, `0xFF60:0x61`, interface 2) — `F-CONN-01`, `F-CONN-02`
+- [x] Implement `HidTransport` trait + `HidapiTransport` (1025-byte Report-ID-0 writes, 1024-byte reads, timeouts) — `F-CONN-02`, `F-CONN-06`
+- [x] Implement safe connect, clean close, and unexpected disconnect detection — `F-CONN-05`, `F-CONN-07`
+- [x] Implement typed error hierarchy (`DeviceNotFound`, `PermissionDenied`, `DeviceDisconnected`, `Timeout`, `InvalidFrame`, `ChecksumMismatch`, ...) — `F-CONN-06`
+- [x] Implement `MockTransport` and unit tests for transport/connection/disconnect errors
+
+### Technical Risks
+
+- Linux udev permissions (`/dev/hidraw*` `plugdev` group / udev rules) and
+  macOS Input Monitoring permissions.
+- Dynamic `/dev/hidrawN` re-numbering after USB suspend or reconnect.
+- Observed post-close USB re-enumeration quirk on Linux with firmware v0.0.43.
+
+### Hardware Verification
+
+- Live `detect`, `check`, and `diagnose` CLI runs against physical Rainy 75 RT
+  on Linux x86_64 verified.
+
+### Exit Criteria
+
+- Reliable detection, open, disconnect detection, and clean close on Linux
+  plus full mock-transport unit coverage.
+
+---
+
+## Phase 2 — Protocol Foundation & Configuration Reading (Complete on Linux)
+
+**Priority:** P0 | **Dependencies:** Phase 1
+
+### Tasks
+
+- [x] Implement CRC-16/IBM (Modbus, `0xA001`, `0xFFFF`, LE) with hardware-captured test vectors — `F-CONN-06`
+- [x] Implement confirmed frame encoder (`0x04` read, `0x00` heartbeat) and decoder (`0x04` response, `0xFD` telemetry 1001, `0xC0` notify) — `F-CONN-04`, `F-DIAG-03`
+- [x] Implement serialized `Rainy75RtClient` with per-command timeouts, retries, and unsolicited-frame demultiplexing — `F-CONN-06`
+- [x] Implement typed readers for all 25 confirmed regions:
+  - Firmware version & update-available detection — `F-DEV-01`, `F-DEV-02`
+  - Profiles (`currentConfig`, `key_configName`, config 3/4 enables) — `F-PRF-01`, `F-PRF-02`, `F-PRF-03`, `F-PRF-04`
+  - Keymaps (Main, Fn, SOCD override, bind modes) & keycode decoder — `F-KEY-01`, `F-KEY-02`, `F-KEY-04`, `F-KEY-15`, `F-SOCD-01`, `F-ADV-04`
+  - Hall-effect performance (8 regions) — `F-HE-01`..`F-HE-03`, `F-HE-05`..`F-HE-08`, `F-HE-11`
+  - Switch bodies (4 fixed types) & calibration readback — `F-SW-01`, `F-CAL-02`, `F-CAL-05`, `F-CAL-08`
+  - Lighting (`key_dynamic`, `key_Rgb_public`, `key_Rgb`, `key_RgbMode`, `tactile_light`, 81-to-85 LED map) — `F-RGB-01`..`F-RGB-13`
+- [x] Expose diagnostic CLI (`detect`, `info`, `check`, `read-config`, `diagnose`)
+- [x] Expose minimal typed Tauri IPC commands (`detect_devices`, `connect_device`, `disconnect_device`, `get_connection_status`, `get_device_info`, `read_device_config`)
+- [x] Build minimal working Svelte 5 frontend showing detection, connection status, device info, read-only configuration views, and localized errors (`en`/`ru`) — `F-APP-01`
+
+### Technical Risks
+
+- Interleaved `0xFD` telemetry frames corrupting read responses if not filtered
+  by opcode + address + length (mitigated in `Rainy75RtClient`).
+- Unidentified byte `key_Rgb_public[2]` (preserved verbatim so future writes do
+  not clobber it).
+
+### Hardware Verification
+
+- Opt-in hardware integration test (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`) reading full
+  configuration snapshot and validating every region's CRC and decoded values.
+- Desktop release binary built and verified on Linux.
+
+### Exit Criteria
+
+- All automated unit tests, `pnpm check`, `pnpm lint`, `pnpm format:check`,
+  `pnpm test`, `pnpm build:desktop`, CLI read-only checks, and opt-in hardware
+  tests pass on Linux.
+
+---
+
+## Phase 3 — Safe Write Foundation & Basic Configuration
+
+**Priority:** P1 | **Dependencies:** Phase 2 + explicit user consent for controlled write testing
+
+### Tasks
+
+- [ ] **Hardware verification gate (requires user approval)**:
+  - Take full read-only configuration backup first.
+  - Perform single reversible write test (e.g., toggle a harmless RAM-only
+    setting such as brightness or hue, verify ack frame type `0x01`/`0x04`,
+    verify readback, restore original value).
+  - Verify `0x02` Save to flash semantics and power-cycle persistence.
+- [ ] Implement `0x03` write encoder with CRC-16/MODBUS and `0x02` save command — `F-KEY-13`, `F-SYS-01`
+- [ ] Implement key remapping (Main & Fn layers, right-click clear, `FnFixedKeys` guard, keycode pickers for Basic/Extended/Functional/RT-Other) — `F-KEY-01`..`F-KEY-10`, `F-KEY-14`
+- [ ] Implement RGB lighting controls (master toggle, brightness 0–40 with >10 warning, 20 dynamic presets, H/S/speed, tactile light, Caps/Fn/WinLock indicators, sleep timer, per-key static/dynamic RGB with 85-LED mapping and readback verify) — `F-RGB-01`..`F-RGB-14`, `F-RGB-18`, `F-RGB-19`
+- [ ] Implement automatic pre-write backup and one-click restore in core & CLI
+
+### Technical Risks
+
+- Unknown write acknowledgement opcode (`0x01` vs `0x04`) could cause false
+  timeouts if hardcoded prematurely.
+- USB power draw instability at brightness > 10 (must preserve confirmation
+  warning `F-RGB-14`).
+
+### Exit Criteria
+
+- Round-trip keymap and RGB edits verified on hardware with automatic readback
+  verification and lossless restore to original settings.
+
+---
+
+## Phase 4 — Advanced Hall-Effect Features
+
+**Priority:** P1 | **Dependencies:** Phase 3
+
+### Tasks
+
+- [ ] Implement per-key mode editing (Normal / RT / RT-Pro) and all 8 performance regions with mandatory 8-region readback verification — `F-HE-01`..`F-HE-15`
+- [ ] Implement Normal ordering rules (`isEqual` toggle, `<0.15 mm` auto-link), RT precision toggles (`<0.1 mm`, `0.005 mm` step), linked sensitivity slider, and low-threshold instability warning — `F-HE-04`, `F-HE-09`, `F-HE-10`, `F-HE-12`
+- [ ] Implement SOCD per-key override layer (`key_map_cover`) and A-D / W-S quick setup with anti-cheat notice — `F-SOCD-01`, `F-SOCD-02`, `F-SOCD-04`
+- [ ] Implement Combo/Group keys (mode 1, up to 4 keycodes, original-key cover flag) — `F-ADV-01`, `F-ADV-02`, `F-ADV-04`
+- [ ] Implement DKS (mode 2, 48-byte slot layout, 4 actions × 4 trigger bands, top/bottom travel, press/delay/random timings, validation) — `F-ADV-03`, `F-ADV-04`, `F-ADV-07`
+- [ ] Implement open-source game key presets (clean-room default curves for FPS/MOBA, separate from proprietary vendor arrays) — `F-ADV-06`
+
+### Technical Risks
+
+- Exact firmware semantics of DKS trigger-mode values `0`/`1`/`2` and `×8`
+  timing ticks require controlled hardware testing (requires user approval).
+
+### Hardware Verification
+
+- Verify actuation, RT trigger/release, dead zones, SOCD A-D override, Combo,
+  and DKS slots on physical keyboard with backup/restore.
+
+### Exit Criteria
+
+- Full Hall-effect performance, SOCD, Combo, and DKS editing verified end-to-end
+  with mock and physical hardware tests.
+
+---
+
+## Phase 5 — Profiles, Configuration Backup & Export/Import
+
+**Priority:** P1 | **Dependencies:** Phase 3 (Phase 4 for full export coverage)
+
+_(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phase.)_
+
+### Tasks
+
+- [ ] Verify `0xC0` profile switch command, unsolicited `0xC0` notification, and per-profile vs global flash banking on hardware (requires user approval) — `F-PRF-05`
+- [ ] Implement profile switching with unsaved-changes guard and automatic reload — `F-PRF-01`, `F-PRF-05`, `F-PRF-06`
+- [ ] Implement profile renaming (64-byte UTF-8 slots, max 10 chars) and profile 3/4 enable toggles (`0x800701F4`, `0x800701F8`) — `F-PRF-03`, `F-PRF-04`
+- [ ] Implement open, unencrypted, versioned JSON configuration export/import (selective sections: keymaps, advanced keys, performance, lighting; PID and firmware validation; automatic backup before import) — `F-IO-01`, `F-IO-02`, `F-IO-03`
+
+### Technical Risks
+
+- Vendor `.json` exports use AES encryption with a proprietary hardcoded
+  passphrase (redacted per clean-room policy). We ship an open JSON format by
+  default and document why legacy encrypted vendor files cannot be decrypted
+  without user-provided credentials.
+- Unconfirmed per-profile vs global region banking could affect multi-profile
+  backup completeness until verified on hardware.
+
+### Exit Criteria
+
+- Safe switching across profiles 1–4, profile renaming, and verified lossless
+  export → modify → import round-trip.
+
+---
+
+## Phase 6 — Live Diagnostics, Switch Bodies & Calibration
+
+**Priority:** P2 | **Dependencies:** Phase 2 (telemetry), Phase 3 (writes)
+
+### Tasks
+
+- [ ] Implement continuous Key Tester streaming (1 Hz `0x00` heartbeat loop, `0xFD` 1001-byte parser, optional 979-byte fallback, live raw ADC + travel depth µm + travel % per key) — `F-CONN-04`, `F-DIAG-01`..`F-DIAG-05`
+- [ ] Implement fixed switch body selection (4 types: RGB Magneto, Magneto, CiYu Pro, TianWang Gaming) with readback verification and recalibration warning — `F-SW-01`..`F-SW-03`
+- [ ] Verify `0xFE` manual calibration start/stop stream and `top_value`/`bot_value` write+save flow on hardware (requires user approval) — `F-CAL-01`, `F-CAL-03`, `F-CAL-04`, `F-CAL-06`
+- [ ] Implement auto-calibration toggle (`0x80080B89` + immediate Save) — `F-CAL-05`
+- [ ] Document offline calibration workflow (`C` on power-up, `F+N+S` save) in in-app help — `F-CAL-07`
+
+### Technical Risks
+
+- Incorrect calibration values can make keys unresponsive until recalibrated
+  or reset via offline calibration (`C` on boot). Mandatory backup of
+  `top_value`/`bot_value` and explicit confirmation dialog are required.
+
+### Exit Criteria
+
+- Smooth ~25 Hz live key depth telemetry in desktop UI without starving read
+  commands; verified switch-body selection and safe calibration workflow.
+
+---
+
+## Phase 7 — System Controls, UI Overhaul & Functional Parity
+
+**Priority:** P2 | **Dependencies:** Phases 3–6
+
+### Tasks
+
+- [ ] Verify `0x1D` serial query and `0x74` firmware status query (read-only) — `F-DEV-01`, `F-SYS-07`, `F-SYS-08`
+- [ ] Implement confirmed system commands with strict double-confirmation dialogs and automatic pre-action backup:
+  - Reboot keyboard (`0xFF`) — `F-SYS-02`
+  - Reset current profile (`0xEE`) — `F-SYS-03`
+  - Factory recovery (`0xEF`) — `F-SYS-04`
+- [ ] Firmware status & update guidance (version check, changelog, link/instructions for vendor `.uf2` without shipping proprietary binaries; active DFU flashing `0xFC` remains explicitly gated/opt-in for safety) — `F-DEV-02`, `F-SYS-05`, `F-SYS-06`
+- [ ] Full desktop UI redesign: interactive 81-key ANSI 75% canvas, multi-key drag selection, theme switcher, full `en`/`ru` localization, unsaved-change and calibration guards — `F-APP-01`..`F-APP-05`, `F-KEY-14`, `F-HE-14`
+- [ ] Audit `docs/research/feature-matrix.md` to confirm 100% parity on all applicable Rainy 75 RT features
+
+### Exit Criteria
+
+- Every applicable Rainy 75 RT feature in `feature-matrix.md` marked
+  Implemented and Tested (excluding intentionally omitted active DFU flashing
+  if kept manual for safety).
+
+---
+
+## Phase 8 — Cross-Platform Validation & Release Preparation
+
+**Priority:** P2 | **Dependencies:** Phase 7
+
+### Tasks
+
+- [ ] Validate HID enumeration, Report-ID-0 1025-byte writes, disconnect recovery, and full test suite on:
+  - Linux x86_64 (provide udev rules package/instructions for `/dev/hidraw*`)
+  - Windows x86_64 (verify exclusive/shared HID handle behavior with Windows HID stack)
+  - macOS ARM64 & x86_64 (verify IOHIDManager / Input Monitoring permissions)
+- [ ] Verify secondary Rainy 75 RT PID variants (`0x3530`, `0x3531`) only if physical hardware becomes available (do not claim support without hardware tests)
+- [ ] Build signed release installers via Tauri bundler, publish checksums, user safety guide, and troubleshooting docs
+
+### Exit Criteria
+
+- Passing CI + physical hardware verification matrix on every claimed OS/arch.
