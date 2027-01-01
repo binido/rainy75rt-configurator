@@ -1,0 +1,10 @@
+[package]
+name = "rainy75rt-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap = "4"
+rainy75rt-core.workspace = true

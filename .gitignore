@@ -1,0 +1,11 @@
+/target/
+/node_modules/
+/dist/
+/src-tauri/gen/
+/src/paraglide/
+/.orca/
+.env
+.env.*
+.DS_Store
+*.log
+/project.inlang/cache/
