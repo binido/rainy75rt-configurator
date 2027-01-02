@@ -60,42 +60,49 @@ Live reads (Confirmed):
   `top_value`, and heights 0–14 µm; so rest = high raw count (top), pressed
   bottom = lower raw count (bottom) on this unit.
 
-### Manual per-key calibration flow (Documented)
+### Manual per-key calibration flow (Confirmed on firmware v0.0.43)
 
-1. **开始校准 (Start)**: requires connected device and `isAllowedCal = true`.
-   Sets UI calibration mode; for RT (`heartbeatGetType = 0`) sends
-   `readCalibrationData` once:
-   `[BE FE 06 00 01 ED]` (0xFE start) padded to 1024. (For devices with
-   `heartbeatGetType = 1` it polls every 40 ms instead.)
-2. Device emits telemetry frames (`0xFD`) while calibration is active. The
-   global input handler parses them and updates per-key values.
-3. **Direction detection**: on the first calibration frame, each key's
-   direction is set to `"0"` if raw > 32768, else `"1"`.
-4. **Min/max tracking**: for each frame:
-   - If direction `"0"`: when raw > max update max; when raw < min and
-     `calFlag == 0` update min. Threshold delta
-     (`calMax - calMin > 3000`) raises `calFlag`.
-   - If direction `"1"`: when raw > max and `calFlag == 0` update max; when
-     raw < min update min.
-   - A key is marked calibrated when `calMax - calMin > 7000` and `calTimes`
-     is even; UI enables “Finish” (`isPermit`) once at least one key qualifies.
-   - On even frames the UI updates displayed current/max/min values.
-5. **放弃校准 (Cancel)**: sends stop `readCalibrationData` with flag false:
-   `[BE FE 06 00 00 ED]` (0xFE stop); clears calibration state; toast “已放弃
-   按键校准”; no data written.
-6. **完成校准 (Finish)**: sends stop `readCalibrationData` with flag true:
-   `[BE FE 06 00 00 ED]`; toast “完成校准”; then after a short delay emits
-   stopCalibration(true).
-7. **Save calibrated keys**:
-   - Wait 100 ms.
-   - Read current `top_value` and `bot_value` (162 bytes each).
-   - For every calibrated key, update the arrays according to direction:
-     - direction `"0"`: `top[key] = calMin`, `bot[key] = calMax`
-     - direction `"1"`: `top[key] = calMax`, `bot[key] = calMin`
-   - Encode each array as 81 `uint16 LE` (162 bytes).
-   - Write `top_value` (`0x80070000`, 162 B) and `bot_value` (`0x800700A2`,
-     162 B), wait ~100 ms, call Save (`0x02`), wait 500 ms.
-   - Reset local calibration accumulators.
+1. **Start (`0xFE 01`)**: send `[BE FE 06 00 01 ED]` padded to 1024 bytes.
+   Firmware `v0.0.43` immediately streams autonomous **979-byte** (`BE FD D3 03`)
+   averaged `0xFD` frames at **~83.3 Hz (~12.0 ms interval)** containing
+   `6 × 81` `uint16 LE` raw ADC samples averaged per key (exact CRC-16/MODBUS
+   LE, `nonzero_tail = 0`).
+   - **Firmware v0.0.43 exclusion rule (Confirmed live)**: sending `0x00`
+     heartbeat while `0xFE 01` is active cancels/suppresses the 979-byte stream
+     until `0xFE 00` is sent. Key Tester (`0x00`) and manual calibration (`0xFE`)
+     must therefore be strictly mutually exclusive, and if no frame arrives
+     within ~250 ms after unrelated HID traffic, send `0xFE 01` once more.
+2. **Direction detection**: on the first calibration frame, each key's polarity
+   is set to rising-on-press (`"0"`) if resting raw > 32768, else
+   falling-on-press (`"1"`). On the tested Rainy 75 RT unit, all 81 keys rest
+   around 30,287–31,434 (`<= 32768`, falling-on-press).
+3. **Min/max tracking & resting lock**: for each frame:
+   - Rising-on-press: update `max` when `raw > max`; update `min` when
+     `raw < min` and resting is unlocked.
+   - Falling-on-press: update `max` when `raw > max` and resting is unlocked;
+     update `min` when `raw < min`.
+   - Once a key moves more than `3000` raw ADC counts (`max - min > 3000`), its
+     resting endpoint locks to prevent release rebound overshoot. (The vendor
+     app uses one global `calFlag` across all keys; our clean-room
+     `CalibrationAccumulator` tracks resting lock per key so pressing one key
+     does not prematurely freeze untouched keys.)
+   - A key passes calibration once `max - min > 7000` raw ADC counts; Finish is
+     enabled once at least one key passes.
+4. **Cancel (`0xFE 00`)**: send `[BE FE 06 00 00 ED]` padded to 1024 bytes.
+   Firmware immediately halts the 979-byte stream with 0 stray frames and 0 USB
+   disconnects; no bounds are written.
+5. **Finish & write calibrated bounds (Confirmed on firmware v0.0.43)**:
+   - Send `[BE FE 06 00 00 ED]` and drain any in-flight `0xFD` frames.
+   - Read current `top_value` (`0x80070000`, 162 B) and `bot_value`
+     (`0x800700A2`, 162 B) via `0x04`.
+   - Merge **only** keys that passed `> 7000` span (leaving untouched keys
+     unchanged):
+     - rising-on-press: `top[key] = min`, `bot[key] = max`
+     - falling-on-press: `top[key] = max`, `bot[key] = min`
+   - Encode both arrays as 81 × `uint16 LE` (162 B each), write `top_value`
+     (`0x80070000`) and `bot_value` (`0x800700A2`) via `0x03` (both confirmed
+     to return `BE 03 05 00 ED`), verify bit-for-bit via `0x04` readback, and
+     optionally commit to flash with `0x02` Save.
 
 ### Auto-calibration
 
@@ -137,11 +144,8 @@ Firmware 0.0.33 added full-key offline calibration:
 
 ## Limitations / unknowns
 
-- Start/stop (`0xFE`) commands and telemetry during calibration were not
-  exercised (read-only restriction); 0xFD frame shape was confirmed via
-  heartbeat instead.
-- Whether `0xFE` start produces continuous 0xFD streaming until stop, and
-  whether calibration emits 979-byte averaged frames, is Documented from the
-  parser but not observed.
 - Exact calibration curve mapping from ADC to mm lives in firmware; the app's
   switch calibration point tables are static data not needed for the protocol.
+- Full physical 81-key bottom-out + `0x02` flash save persistence across a cold
+  USB power cycle has not been automated (reversible `+1` ADC RAM-only writes
+  and exact readback restores were verified instead).

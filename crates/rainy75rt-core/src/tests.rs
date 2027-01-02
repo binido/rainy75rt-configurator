@@ -5,19 +5,21 @@ use crate::backup::{
     AdvancedBackupRegions, BACKUP_SCHEMA_VERSION, BackupRegions, BackupRestoreScope, ConfigBackup,
     ImportOptions, PerformanceBackupRegions,
 };
+use crate::calibration::CalibrationAccumulator;
 use crate::client::{ClientConfig, Rainy75RtClient};
 use crate::error::{Error, TransportError};
 use crate::keycodes::{is_supported_keycode, supported_keycodes};
 use crate::model::{
-    BindMode, ComboKeyConfig, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
-    FirmwareEdition, KeyLayer, KeyMode, KeyRgb, LedMode, LightingGlobalUpdate, PerformanceConfig,
-    PerformanceUpdate, RgbColor, SocdQuickPair, SwitchType,
+    BindMode, CalibrationConfig, CalibrationDirection, ComboKeyConfig, DksActionInput,
+    DksKeyConfig, DksTriggerMode, DynamicEffect, FirmwareEdition, KeyLayer, KeyMode, KeyRgb,
+    LedMode, LightingGlobalUpdate, PerformanceConfig, PerformanceUpdate, RgbColor, SocdQuickPair,
+    SwitchType,
 };
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
-    encode_profile_switch_request, encode_read_request, encode_reboot_request, encode_save_request,
-    encode_serial_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_calibration_request, encode_firmware_status_request,
+    encode_heartbeat_request, encode_profile_switch_request, encode_read_request,
+    encode_reboot_request, encode_save_request, encode_serial_request, encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CONFIG_SWITCH_3, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -37,10 +39,10 @@ use crate::protocol::memory::{
 };
 use crate::protocol::{
     FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
-    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_READ, OPCODE_REBOOT, OPCODE_SAVE,
-    OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, SERIAL_FRAME_LEN,
-    SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
-    VENDOR_ID,
+    LED_COUNT, OPCODE_CALIBRATION, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_READ,
+    OPCODE_REBOOT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID,
+    REPORT_SIZE, SERIAL_FRAME_LEN, SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W,
+    TELEMETRY_979_LEN, TELEMETRY_1001_LEN, VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -1773,4 +1775,108 @@ fn reboot_keyboard_sends_single_ff_frame_and_disconnects() {
     assert_eq!(client.transport().writes.len(), 1);
     assert_eq!(client.transport().writes[0], req);
     assert!(matches!(client.reboot_keyboard(), Err(Error::NotConnected)));
+}
+
+/// Calibration accumulator tracks rising and falling sensors, locks resting overshoot, and merges only calibrated keys.
+#[test]
+fn calibration_accumulator_and_bounds_write_verify_protocol() {
+    assert_eq!(
+        &encode_calibration_request(true)[..6],
+        &[0xBE, OPCODE_CALIBRATION, 0x06, 0x00, 0x01, 0xED]
+    );
+    assert_eq!(
+        &encode_calibration_request(false)[..6],
+        &[0xBE, OPCODE_CALIBRATION, 0x06, 0x00, 0x00, 0xED]
+    );
+
+    let mut acc = CalibrationAccumulator::new();
+    // Key 0 is falling-on-press (<= 32768), key 1 is rising-on-press (> 32768), key 2 stays untouched.
+    let mut frame0 = vec![30_500u16; KEY_COUNT];
+    frame0[1] = 35_000;
+    let s0 = acc.ingest_raw(&frame0).unwrap();
+    assert_eq!(s0.keys[0].direction, CalibrationDirection::FallingOnPress);
+    assert_eq!(s0.keys[1].direction, CalibrationDirection::RisingOnPress);
+    assert!(!s0.can_finish);
+
+    // Mid-press > 3000 locks each pressed key's resting endpoint without locking untouched keys.
+    let mut frame1 = frame0.clone();
+    frame1[0] = 26_000;
+    frame1[1] = 39_500;
+    let _ = acc.ingest_raw(&frame1).unwrap();
+
+    // Full bottom-out (> 7000 span) marks keys 0 and 1 calibrated.
+    let mut frame2 = frame0.clone();
+    frame2[0] = 18_500;
+    frame2[1] = 44_000;
+    let s2 = acc.ingest_raw(&frame2).unwrap();
+    assert_eq!(s2.calibrated_count, 2);
+    assert!(s2.can_finish);
+
+    // Release overshoot after resting lock must not overwrite resting endpoints for keys 0 or 1.
+    let mut frame3 = frame0.clone();
+    frame3[0] = 31_200;
+    frame3[1] = 34_200;
+    let _ = acc.ingest_raw(&frame3).unwrap();
+
+    let existing = CalibrationConfig {
+        auto_calibration_enabled: true,
+        top_adc: vec![30_000; KEY_COUNT],
+        bottom_adc: vec![19_000; KEY_COUNT],
+    };
+    let merged = acc.merge_into(&existing).unwrap();
+    assert_eq!(merged.updated_keys, vec![0, 1]);
+    assert_eq!(merged.top_adc[0], 30_500);
+    assert_eq!(merged.bottom_adc[0], 18_500);
+    assert_eq!(merged.top_adc[1], 35_000);
+    assert_eq!(merged.bottom_adc[1], 44_000);
+    assert_eq!(merged.top_adc[2], 30_000);
+    assert_eq!(merged.bottom_adc[2], 19_000);
+
+    let top_bytes: Vec<u8> = merged
+        .top_adc
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let bot_bytes: Vec<u8> = merged
+        .bottom_adc
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let transport = MockTransport::new(vec![
+        // write_calibration_bounds(top, bot, save=false)
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            REGION_TOP_VALUE.address,
+            &top_bytes,
+        ))),
+        Ok(Some(build_short_ack(OPCODE_WRITE))),
+        Ok(Some(build_read_response(
+            REGION_BOT_VALUE.address,
+            &bot_bytes,
+        ))),
+        // final read_calibration_config
+        Ok(Some(build_read_response(
+            REGION_AUTO_CALIB_ENABLE.address,
+            &[1],
+        ))),
+        Ok(Some(build_read_response(
+            REGION_TOP_VALUE.address,
+            &top_bytes,
+        ))),
+        Ok(Some(build_read_response(
+            REGION_BOT_VALUE.address,
+            &bot_bytes,
+        ))),
+    ]);
+
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    client.start_calibration_stream().unwrap();
+    client.stop_calibration_stream().unwrap();
+    let written = client
+        .write_calibration_bounds(&merged.top_adc, &merged.bottom_adc, false)
+        .unwrap();
+    assert_eq!(written.top_adc[0], 30_500);
+    assert_eq!(written.bottom_adc[0], 18_500);
+    assert_eq!(written.top_adc[1], 35_000);
+    assert_eq!(written.bottom_adc[1], 44_000);
 }

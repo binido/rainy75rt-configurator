@@ -65,24 +65,24 @@ bytes:  BE  03  plLo plHi  addrLE  lenHi lenLo  data[0..a-1]  crcLo  crcHi   ED
   ack frame `BE 03 05 00 ED` zero-padded to 1024 bytes (no CRC). RAM updates
   immediately and is readable back via `0x04`.
 
-### Short control/command frames — Documented (except heartbeat, save, and config switch)
+### Short control/command frames — Confirmed (except reset/DFU)
 
 Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 (`reportSize = 1024`).
 
-| Command                      | Logical frame (bytes) | Notes                                                                                                        |
-| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst                                                                |
-| Save `0x02`                  | `BE 02 05 00 ED`      | Confirmed on v0.0.43: emits **no** HID ack frame; legacy `toSave()` ignores `send()` return and returns true |
-| Firmware status `0x74`       | `BE 74 05 00 ED`      | Confirmed on v0.0.43 Standard retail firmware: emits no reply within 200 ms (`isNetBar = false`)             |
-| Serial `0x1D`                | `BE 1D 05 00 ED`      | Confirmed on v0.0.43: responds in ~0.4 ms with 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC)            |
-| Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | 6 bytes                                                                                                      |
-| Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | 6 bytes                                                                                                      |
-| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | Confirmed on v0.0.43: `cfg` = 0..3; echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect         |
-| Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                                                                                    |
-| Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                                                                                    |
-| Reboot `0xFF`                | `BE FF 05 00 ED`      | Confirmed on v0.0.43: no HID ack emitted; MCU resets USB at ~236 ms and re-enumerates at ~2.2–2.3 s          |
-| Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`                                                                        |
+| Command                      | Logical frame (bytes) | Notes                                                                                                             |
+| ---------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Heartbeat `0x00`             | `BE 00 05 00 ED`      | Confirmed; response is `0xFD` telemetry burst                                                                     |
+| Save `0x02`                  | `BE 02 05 00 ED`      | Confirmed on v0.0.43: emits **no** HID ack frame; legacy `toSave()` ignores `send()` return and returns true      |
+| Firmware status `0x74`       | `BE 74 05 00 ED`      | Confirmed on v0.0.43 Standard retail firmware: emits no reply within 200 ms (`isNetBar = false`)                  |
+| Serial `0x1D`                | `BE 1D 05 00 ED`      | Confirmed on v0.0.43: responds in ~0.4 ms with 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC)                 |
+| Calibration start `0xFE`     | `BE FE 06 00 01 ED`   | Confirmed on v0.0.43: starts autonomous ~83.3 Hz (~12 ms) 979-byte `0xFD` stream; do not send `0x00` while active |
+| Calibration stop `0xFE`      | `BE FE 06 00 00 ED`   | Confirmed on v0.0.43: stops 979-byte `0xFD` stream immediately with 0 stray frames and 0 USB disconnects          |
+| Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | Confirmed on v0.0.43: `cfg` = 0..3; echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect              |
+| Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                                                                                         |
+| Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                                                                                         |
+| Reboot `0xFF`                | `BE FF 05 00 ED`      | Confirmed on v0.0.43: no HID ack emitted; MCU resets USB at ~236 ms and re-enumerates at ~2.2–2.3 s               |
+| Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`                                                                             |
 
 ## Device → host frames
 
@@ -155,8 +155,11 @@ bytes:  BE  FD  E9   03   payload[994]     crcLo crcHi ED
 - CRC-16/Modbus over bytes `0..997` (998 bytes), stored LE at 998–999; `ED`
   at 1000. Example captured CRC `0x45FE` → bytes `FE 45`; another frame
   `0xE68F` → `8F E6`.
-- `plen = 979` variant (`D3 03`) is parsed by the app as 6 × 81 raw values
-  averaged per key (Documented, not observed).
+- `plen = 979` variant (`D3 03`, **Confirmed on v0.0.43** during `0xFE 01`
+  manual calibration at ~83.3 Hz / ~12 ms): 4-byte header `BE FD D3 03` +
+  972-byte payload (`6 × 81` `uint16 LE` raw ADC samples averaged per key) +
+  2-byte CRC-16/MODBUS LE at offsets 976–977 + `0xED` at offset 978
+  (`nonzero_tail = 0`; live captured CRC `0xBED8` -> `D8 BE`).
 
 ### Hardware serial response (`0x1D`) — Confirmed
 

@@ -18,9 +18,9 @@ All design decisions are grounded in our clean-room research under
    Only commands and memory regions verified against physical hardware (`0x00`
    heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
    regions, `0x1D` MCU serial query, `0x74` firmware edition query, `0xC0`
-   profile switch, and `0xFF` reboot) are implemented in the active protocol
-   layer. Unverified reset (`0xEE`/`0xEF`), calibration (`0xFE`), and DFU
-   (`0xFC`) opcodes stay documented in `docs/research/protocol/` until
+   profile switch, `0xFE` manual calibration start/stop, and `0xFF` reboot) are
+   implemented in the active protocol layer. Unverified reset (`0xEE`/`0xEF`)
+   and DFU (`0xFC`) opcodes stay documented in `docs/research/protocol/` until
    explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
    The keyboard exposes a single vendor HID interface (`0xFF60:0x61`) that
@@ -59,6 +59,7 @@ rainy75rt-configurator/
 │   │       │   └── memory.rs  # Verified 25-region read map & typed payload decoders
 │   │       ├── model.rs       # Domain structs (DeviceSnapshot, Performance, AdvancedKeySlot, ...)
 │   │       ├── keycodes.rs    # Clean-room keycode catalog (150 RT codes) & label decoder
+│   │       ├── calibration.rs # Pure per-key Hall-effect calibration accumulator & merger
 │   │       ├── backup.rs      # Lossless schema v2 JSON backup (v1 compatible) & selective restore
 │   │       └── client.rs      # Rainy75RtClient<T> & serialized read/write/save session
 │   └── rainy75rt-cli/         # Standalone CLI (diagnostics, keymap, lighting, performance, SOCD, Combo, DKS, presets, backup/restore)
@@ -117,6 +118,11 @@ rainy75rt-configurator/
   - `encode_profile_switch_request(profile_index) -> Result<[u8; 1024], Error>`:
     Encodes `[0xBE, 0xC0, 0x06, 0x00, profile_index, 0xED]` zero-padded to 1024
     bytes (`0..=3`).
+  - `encode_calibration_request(start: bool) -> [u8; 1024]`:
+    Encodes `[0xBE, 0xFE, 0x06, 0x00, 0x01|0x00, 0xED]` zero-padded to 1024
+    bytes.
+  - `encode_reboot_request() -> [u8; 1024]`:
+    Encodes `[0xBE, 0xFF, 0x05, 0x00, 0xED]` zero-padded to 1024 bytes.
   - `decode_input_report(report: &[u8]) -> Result<InboundFrame, Error>`:
     Validates `report[0] == 0xBE`, `plen` bounds (`<= 1024`),
     `report[plen - 1] == 0xED`, and CRC-16/MODBUS on payload-bearing frames.
@@ -196,6 +202,10 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   catalogs.
 - `telemetry [--frames <n>] [--json]` — live ~25 Hz read-only `0xFD` key travel
   depth streamer.
+- `calibrate [--duration <1..120>] [--apply] [--no-save] [--backup <file>] [--json]` —
+  live ~83 Hz `0xFE` manual per-key calibration streamer (dry-run by default;
+  merges only keys passing `>7000` ADC span with readback verification when
+  `--apply` is passed).
 - `set-switch --keys <spec> --type <rgb-magneto|magneto|ciyu-pro|tianwang>` /
   `set-auto-calib --enabled <on|off> [--no-save]` — fixed switch-body assignment
   with 162-byte readback verify and firmware auto-calibration toggle.
@@ -254,7 +264,9 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     `clear_all_socd_overrides`, `set_combo_key`, `set_dks_key`,
     `clear_advanced_key`, `apply_game_preset`, `switch_profile`,
     `set_profile_name`, `set_profile_enabled`, `set_switch_bodies`,
-    `set_auto_calibration`, `save_to_flash`, `reboot_keyboard`,
+    `set_auto_calibration`, `start_manual_calibration`,
+    `cancel_manual_calibration`, `finish_manual_calibration`,
+    `restore_calibration_bounds`, `save_to_flash`, `reboot_keyboard`,
     `export_config_backup`, `export_config_sections`, `restore_config_backup`,
     `import_config`
 
@@ -298,13 +310,14 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   - Live Diagnostics, Switches & Calibration panel (continuous ~25 Hz Key Tester
     with per-key fill bar, travel %, `raw >> 4`, and selected-key sensor readout;
     4-switch body multi-select editor with recalibration warning; auto-calibration
-    toggle; 81-key ADC calibration bounds table; and offline calibration guide)
+    toggle; live ~83 Hz `0xFE` manual per-key calibration with live progress grid,
+    per-key resting lock, `top_value`/`bot_value` write+verify, and one-click
+    Undo; 81-key ADC calibration bounds table; and offline calibration guide)
   - Clear, localized error banners with actionable troubleshooting hints.
 
 ## Future Write Architecture (Phase 7+)
 
-1. Destructive or high-risk operations (`0xFE` manual calibration writes to
-   `top_value`/`bot_value`, `0xEE` profile reset, `0xEF` factory recovery,
-   `0xFC` DFU) remain explicitly gated behind separate user consent, hardware
-   verification, and double-confirmation dialogs. Active firmware flashing
-   remains out of scope for initial releases.
+1. Destructive or high-risk operations (`0xEE` profile reset, `0xEF` factory
+   recovery, `0xFC` DFU) remain explicitly gated behind separate user consent,
+   hardware verification, and double-confirmation dialogs. Active firmware
+   flashing remains out of scope for initial releases.

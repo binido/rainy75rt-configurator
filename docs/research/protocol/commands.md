@@ -8,32 +8,32 @@ under the read-only rule.
 
 ## Command opcode table
 
-| Opcode | Name / purpose                | Host frame (logical bytes, padded to 1024)                  | Timeout                    | Response / behaviour                                                                                                                                               | Live status                  |
-| ------ | ----------------------------- | ----------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `0x00` | Heartbeat                     | `BE 00 05 00 ED`                                            | 100 ms                     | Starts/continues `0xFD` telemetry burst (up to 50 frames at ~25.25 Hz, ~2 s); transport resolves with first frame                                                  | **Confirmed**                |
-| `0x02` | Save to flash                 | `BE 02 05 00 ED`                                            | 200 ms                     | No HID ack frame emitted on v0.0.43; legacy `toSave()` ignores `send()` return and returns `true`. Send once, wait ~250 ms settle, verify liveness via `0x04` read | **Confirmed** (idempotent)   |
-| `0x03` | Write data                    | `BE 03 plenLE addrLE lenBE data CRC16LE ED`                 | 100 ms default             | Returns 5-byte ack `BE 03 05 00 ED` (no CRC, padded to 1024); RAM updates immediately and reads back via `0x04`                                                    | **Confirmed**                |
-| `0x04` | Read data                     | `BE 04 0B 00 addrLE lenBE ED`                               | 100 ms default             | `0x04` response with payload; invalid/empty returns empty array                                                                                                    | **Confirmed** (25 addresses) |
-| `0x1D` | Get serial number             | `BE 1D 05 00 ED`                                            | 100 ms                     | Returns 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC, padded to 1024); bytes `[4..20]` hex-encoded to 32-char MCU serial (`d949d444568af4c40b6d603c9cfc7a7d`) | **Confirmed**                |
-| `0x74` | Firmware update status check  | `BE 74 05 00 ED`                                            | 200 ms                     | Standard retail firmware emits no reply within 200 ms (`isNetBar = false` -> `0.0.47.uf2`); NetBar firmware replies (`isNetBar = true` -> `0.0.53-netbar.uf2`)     | **Confirmed** (Standard)     |
-| `0xC0` | Switch active config          | `BE C0 06 00 cfg ED` (`cfg` 0–3)                            | 1000 ms (~219 ms observed) | Echoes 6-byte `BE C0 06 00 cfg ED` (no CRC, no USB disconnect) after ~219 ms; `0x8008xxxx` switches banks immediately                                              | **Confirmed**                |
-| `0xEE` | Reset current configuration   | `BE EE 05 00 ED`                                            | 100 ms                     | Reboots/resets current config; app waits 1 s then page reload                                                                                                      | Documented, not sent         |
-| `0xEF` | Factory recovery              | `BE EF 05 00 ED`                                            | 100 ms                     | Restores factory defaults + restart; app waits 1 s then reload                                                                                                     | Documented, not sent         |
-| `0xFC` | Enter DFU / download mode     | `BE FC 05 00 ED` (wired); wireless models use `BE FC 04 ED` | 100 ms                     | Device switches to flash/USB-storage mode (RT); app reloads on reconnect                                                                                           | Documented, not sent         |
-| `0xFE` | Calibration stream start/stop | `BE FE 06 00 01 ED` start; `BE FE 06 00 00 ED` stop         | 100 ms                     | Device streams `0xFD` frames while active                                                                                                                          | Documented, not sent         |
-| `0xFF` | Reboot keyboard               | `BE FF 05 00 ED`                                            | 100 ms                     | No HID ack frame emitted on v0.0.43; MCU disconnects USB after ~236 ms and re-enumerates after ~2.2–2.3 s with flash config preserved                              | **Confirmed**                |
+| Opcode | Name / purpose                | Host frame (logical bytes, padded to 1024)                  | Timeout                    | Response / behaviour                                                                                                                                                                                               | Live status                  |
+| ------ | ----------------------------- | ----------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `0x00` | Heartbeat                     | `BE 00 05 00 ED`                                            | 100 ms                     | Starts/continues `0xFD` telemetry burst (up to 50 frames at ~25.25 Hz, ~2 s); transport resolves with first frame                                                                                                  | **Confirmed**                |
+| `0x02` | Save to flash                 | `BE 02 05 00 ED`                                            | 200 ms                     | No HID ack frame emitted on v0.0.43; legacy `toSave()` ignores `send()` return and returns `true`. Send once, wait ~250 ms settle, verify liveness via `0x04` read                                                 | **Confirmed** (idempotent)   |
+| `0x03` | Write data                    | `BE 03 plenLE addrLE lenBE data CRC16LE ED`                 | 100 ms default             | Returns 5-byte ack `BE 03 05 00 ED` (no CRC, padded to 1024); RAM updates immediately and reads back via `0x04`                                                                                                    | **Confirmed**                |
+| `0x04` | Read data                     | `BE 04 0B 00 addrLE lenBE ED`                               | 100 ms default             | `0x04` response with payload; invalid/empty returns empty array                                                                                                                                                    | **Confirmed** (25 addresses) |
+| `0x1D` | Get serial number             | `BE 1D 05 00 ED`                                            | 100 ms                     | Returns 21-byte frame `BE 1D 15 00 <16 bytes> ED` (no CRC, padded to 1024); bytes `[4..20]` hex-encoded to 32-char MCU serial (`d949d444568af4c40b6d603c9cfc7a7d`)                                                 | **Confirmed**                |
+| `0x74` | Firmware update status check  | `BE 74 05 00 ED`                                            | 200 ms                     | Standard retail firmware emits no reply within 200 ms (`isNetBar = false` -> `0.0.47.uf2`); NetBar firmware replies (`isNetBar = true` -> `0.0.53-netbar.uf2`)                                                     | **Confirmed** (Standard)     |
+| `0xC0` | Switch active config          | `BE C0 06 00 cfg ED` (`cfg` 0–3)                            | 1000 ms (~219 ms observed) | Echoes 6-byte `BE C0 06 00 cfg ED` (no CRC, no USB disconnect) after ~219 ms; `0x8008xxxx` switches banks immediately                                                                                              | **Confirmed**                |
+| `0xEE` | Reset current configuration   | `BE EE 05 00 ED`                                            | 100 ms                     | Reboots/resets current config; app waits 1 s then page reload                                                                                                                                                      | Documented, not sent         |
+| `0xEF` | Factory recovery              | `BE EF 05 00 ED`                                            | 100 ms                     | Restores factory defaults + restart; app waits 1 s then reload                                                                                                                                                     | Documented, not sent         |
+| `0xFC` | Enter DFU / download mode     | `BE FC 05 00 ED` (wired); wireless models use `BE FC 04 ED` | 100 ms                     | Device switches to flash/USB-storage mode (RT); app reloads on reconnect                                                                                                                                           | Documented, not sent         |
+| `0xFE` | Calibration stream start/stop | `BE FE 06 00 01 ED` start; `BE FE 06 00 00 ED` stop         | 100 ms                     | `0xFE 01` streams autonomous ~83.3 Hz (~12 ms) 979-byte `0xFD` averaged frames (6×81 raw ADC); `0xFE 00` stops immediately with 0 stray frames. Do not send `0x00` while active (cancels `0xFE` stream on v0.0.43) | **Confirmed**                |
+| `0xFF` | Reboot keyboard               | `BE FF 05 00 ED`                                            | 100 ms                     | No HID ack frame emitted on v0.0.43; MCU disconnects USB after ~236 ms and re-enumerates after ~2.2–2.3 s with flash config preserved                                                                              | **Confirmed**                |
 
 ### Incoming frame types
 
-| Type   | Meaning                                                             | Status                              |
-| ------ | ------------------------------------------------------------------- | ----------------------------------- |
-| `0x03` | Write acknowledgement (`BE 03 05 00 ED`, 5 bytes, no CRC)           | Confirmed                           |
-| `0x04` | Read response (10-byte header + payload + CRC + ED)                 | Confirmed                           |
-| `0x1D` | MCU hardware serial (`BE 1D 15 00 <16B> ED`, 21 bytes, no CRC)      | Confirmed                           |
-| `0x74` | NetBar firmware status ack (silent on Standard retail firmware)     | Confirmed (Standard silence)        |
-| `0x01` | Accepted by `readData` parser alongside `0x04`; not observed for RT | Unknown                             |
-| `0xFD` | Live telemetry frames (1001 or 979 logical length)                  | Confirmed (1001) / Documented (979) |
-| `0xC0` | Config change notification / switch ack (`BE C0 06 00 cfg ED`)      | Confirmed                           |
+| Type   | Meaning                                                             | Status                       |
+| ------ | ------------------------------------------------------------------- | ---------------------------- |
+| `0x03` | Write acknowledgement (`BE 03 05 00 ED`, 5 bytes, no CRC)           | Confirmed                    |
+| `0x04` | Read response (10-byte header + payload + CRC + ED)                 | Confirmed                    |
+| `0x1D` | MCU hardware serial (`BE 1D 15 00 <16B> ED`, 21 bytes, no CRC)      | Confirmed                    |
+| `0x74` | NetBar firmware status ack (silent on Standard retail firmware)     | Confirmed (Standard silence) |
+| `0x01` | Accepted by `readData` parser alongside `0x04`; not observed for RT | Unknown                      |
+| `0xFD` | Live telemetry frames (1001 or 979 logical length)                  | Confirmed (1001 & 979)       |
+| `0xC0` | Config change notification / switch ack (`BE C0 06 00 cfg ED`)      | Confirmed                    |
 
 ### Firmware-download opcodes (not used for RT wired flow)
 
@@ -211,7 +211,9 @@ little-endian for multi-byte fields unless noted.
 
 - `0xFD` 1001-byte frame (Confirmed): arrays of 81 `uint16 LE`; first = raw
   ADC, second = height µm; see diagnostics doc.
-- `0xFD` 979-byte frame (Documented): 6 × 81 values averaged per key.
+- `0xFD` 979-byte frame (Confirmed): 6 × 81 raw ADC values averaged per key,
+  streamed autonomously at ~83.3 Hz (~12 ms) while `0xFE 01` calibration mode is
+  active.
 
 ## Other-device command tables (not applicable to RT)
 

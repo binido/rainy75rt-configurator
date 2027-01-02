@@ -467,6 +467,27 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
      `rainy75rt-cli reboot --yes --backup ...` end-to-end: clean MCU reboot
      (`2.24 s`), immediate `rainy75rt-cli check` pass (`57 ms`), and **0 diffs**
      between pre- and post-reboot backups.
-5. **Intentionally gated per safety policy**:
-   - Destructive/calibration/DFU opcodes (`0xEE`, `0xEF`, `0xFE`, `0xFC`)
-     remain unexecuted and disabled pending explicit separate user consent.
+5. **Confirmed `0xFE` manual calibration & `top_value`/`bot_value` verification (2027-01-02, user-consented)**:
+   - Captured full pre-probe calibration baseline (`scratch/phase7-calib-pre-backup.json`: `top[0]=30356`, `bot[0]=18149`).
+   - Direct wire probe (`scratch/phase7-calib-probe.json`, `scratch/phase7-calib-979-sample.json`):
+     - `0xFE 01` (`BE FE 06 00 01 ED`) streamed autonomous **979-byte**
+       (`BE FD D3 03 ...`) averaged `0xFD` frames at **~83.3 Hz (~12.0 ms)**
+       carrying `6 × 81` raw ADC samples per frame (`key0 = [30493..30501]`,
+       avg `30496`, exact CRC-16/MODBUS `0xBED8`, `nonzero_tail = 0`).
+     - Sending `0x00` heartbeat while `0xFE 01` is active cancelled/suppressed
+       the 979-byte stream on firmware `v0.0.43` until `0xFE 00` stopped it.
+     - `0xFE 00` (`BE FE 06 00 00 ED`) immediately halted the stream with 0
+       stray frames and 0 USB disconnects.
+     - Reversible `+1` ADC `0x03` RAM writes to `top_value` (`0x80070000`,
+       162 B) and `bot_value` (`0x800700A2`, 162 B) returned exact
+       `BE 03 05 00 ED` acks, read back identically via `0x04`, and restored
+       bit-for-bit (`0` diffs).
+   - Rust opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`, step 11): **1 passed, 0 failed** in `4.29 s`, verifying live `0xFE 01` 979-byte streaming, `0xFE 00` stop, and reversible `+1` ADC RAM-only `write_calibration_bounds` + exact restore.
+   - CLI live dry-run (`rainy75rt-cli calibrate --duration 2` and `--json`):
+     received **168 frames in 2 s (~84 Hz)**, decoded all 81 keys
+     (`direction: "fallingOnPress"`, resting noise span `11–28` counts),
+     stopped cleanly via `0xFE 00`, and triggered **0 USB disconnects** in
+     kernel logs (`journalctl -k`).
+6. **Intentionally gated per safety policy**:
+   - Destructive/DFU opcodes (`0xEE`, `0xEF`, `0xFC`) remain unexecuted and
+     disabled pending explicit separate user consent.

@@ -39,6 +39,7 @@
   import {
     applyGamePreset,
     applySocdQuickSetup,
+    cancelManualCalibration,
     clearAdvancedKey,
     clearAllSocdOverrides,
     clearKeyMapping,
@@ -48,6 +49,7 @@
     disconnectDevice,
     exportConfigBackup,
     exportConfigSections,
+    finishManualCalibration,
     getConnectionStatus,
     getDeviceInfo,
     getDynamicEffects,
@@ -58,11 +60,14 @@
     importConfig,
     isDesktopRuntime,
     normalizeIpcError,
+    onCalibrationProgress,
+    onCalibrationStopped,
     onKeyTesterFrame,
     onKeyTesterStopped,
     readAdvancedKeySlot,
     readDeviceConfig,
     rebootKeyboard,
+    restoreCalibrationBounds,
     restoreConfigBackup,
     saveToFlash,
     setAutoCalibration,
@@ -74,6 +79,7 @@
     setSocdOverride,
     setSwitchBodies,
     startKeyTester,
+    startManualCalibration,
     stopKeyTester,
     switchProfile,
     updateLightingGlobal,
@@ -92,6 +98,8 @@
   import type {
     AdvancedKeySlot,
     BackupRestoreScope,
+    CalibrationApplyResult,
+    CalibrationSessionSnapshot,
     ComboKeyConfig,
     ConfigBackup,
     ConnectionStatus,
@@ -142,6 +150,9 @@
   let testerRunning = $state(false);
   let telemetry = $state<TelemetryFrame | null>(null);
   let telemetryFrames = $state(0);
+  let calibrationRunning = $state(false);
+  let calibrationProgress = $state<CalibrationSessionSnapshot | null>(null);
+  let lastCalibrationResult = $state<CalibrationApplyResult | null>(null);
   let activeTab = $state<AppTab>(
     parseTabFromSearch(globalThis.location?.search ?? "", "keymap"),
   );
@@ -225,6 +236,8 @@
         snapshot = null;
         firmwareStatus = null;
         testerRunning = false;
+        calibrationRunning = false;
+        calibrationProgress = null;
         hasUnsavedChanges = false;
       }
     } finally {
@@ -249,6 +262,9 @@
       status = await connectDevice(path);
       snapshot = await readDeviceConfig();
       firmwareStatus = null;
+      calibrationRunning = false;
+      calibrationProgress = null;
+      lastCalibrationResult = null;
       hasUnsavedChanges = false;
       pendingDisconnectConfirm = false;
       pendingHeaderSwitchTarget = null;
@@ -260,6 +276,9 @@
     if (testerRunning) {
       await handleStopTester();
     }
+    if (calibrationRunning) {
+      await handleCancelCalibration(true);
+    }
     await runAction(async () => {
       if (saveFirst) {
         await saveToFlash();
@@ -267,6 +286,8 @@
       status = await disconnectDevice();
       snapshot = null;
       firmwareStatus = null;
+      calibrationProgress = null;
+      lastCalibrationResult = null;
       hasUnsavedChanges = false;
     });
   }
@@ -352,6 +373,15 @@
       };
       return;
     }
+    if (calibrationRunning) {
+      notice = null;
+      error = {
+        code: "calibration_active",
+        message: m.save_blocked_calib(),
+        hint: null,
+      };
+      return;
+    }
     await runAction(async () => {
       await saveToFlash();
       hasUnsavedChanges = false;
@@ -360,10 +390,10 @@
   }
 
   async function handleRebootKeyboard() {
-    if (testerRunning) {
+    if (testerRunning || calibrationRunning) {
       notice = null;
       error = {
-        code: "tester_active",
+        code: testerRunning ? "tester_active" : "calibration_active",
         message: m.reboot_blocked_tester(),
         hint: null,
       };
@@ -380,6 +410,9 @@
       loadedSlot = null;
       hasUnsavedChanges = false;
       testerRunning = false;
+      calibrationRunning = false;
+      calibrationProgress = null;
+      lastCalibrationResult = null;
       notice = m.status_rebooting();
       rebootRescanTimer = globalThis.setTimeout(() => {
         rebootRescanTimer = null;
@@ -422,6 +455,9 @@
     pendingHeaderSwitchTarget = null;
     if (testerRunning) {
       await handleStopTester();
+    }
+    if (calibrationRunning) {
+      await handleCancelCalibration(true);
     }
     await runAction(async () => {
       if (saveFirst) {
@@ -628,12 +664,13 @@
   }
 
   async function selectTab(next: AppTab) {
-    if (
-      activeTab === "diagnostics" &&
-      next !== "diagnostics" &&
-      testerRunning
-    ) {
-      await handleStopTester();
+    if (activeTab === "diagnostics" && next !== "diagnostics") {
+      if (testerRunning) {
+        await handleStopTester();
+      }
+      if (calibrationRunning) {
+        await handleCancelCalibration(true);
+      }
     }
     activeTab = next;
     syncUrlTab(next);
@@ -641,6 +678,9 @@
 
   async function handleStartTester() {
     error = null;
+    if (calibrationRunning) {
+      await handleCancelCalibration(true);
+    }
     try {
       telemetryFrames = 0;
       telemetry = null;
@@ -660,6 +700,73 @@
     } finally {
       testerRunning = false;
     }
+  }
+
+  async function handleStartCalibration() {
+    error = null;
+    notice = null;
+    if (testerRunning) {
+      await handleStopTester();
+    }
+    try {
+      calibrationProgress = null;
+      await startManualCalibration();
+      calibrationRunning = true;
+    } catch (err) {
+      error = normalizeIpcError(err);
+      calibrationRunning = false;
+    }
+  }
+
+  async function handleCancelCalibration(silent = false) {
+    try {
+      await cancelManualCalibration();
+      if (!silent) {
+        notice = m.calib_manual_cancelled();
+      }
+    } catch (err) {
+      error = normalizeIpcError(err);
+    } finally {
+      calibrationRunning = false;
+      calibrationProgress = null;
+    }
+  }
+
+  async function handleFinishCalibration(save: boolean) {
+    await runAction(async () => {
+      const result = await finishManualCalibration(save);
+      calibrationRunning = false;
+      calibrationProgress = null;
+      lastCalibrationResult = result;
+      if (snapshot) {
+        snapshot = { ...snapshot, calibration: result.calibration };
+      }
+      if (!result.savedToFlash) {
+        hasUnsavedChanges = true;
+      }
+      notice = m.calib_manual_applied();
+    });
+  }
+
+  async function handleUndoCalibration() {
+    if (!lastCalibrationResult) return;
+    const prev = lastCalibrationResult.previousCalibration;
+    const save = lastCalibrationResult.savedToFlash;
+    await runAction(async () => {
+      const updated = await restoreCalibrationBounds(
+        prev.topAdc,
+        prev.bottomAdc,
+        save,
+      );
+      if (snapshot) {
+        snapshot = { ...snapshot, calibration: updated };
+      }
+      if (!save) {
+        hasUnsavedChanges = true;
+      }
+      lastCalibrationResult = null;
+      notice = m.calib_manual_restored();
+    });
   }
 
   async function handleSetSwitchBodies(
@@ -693,6 +800,8 @@
     if (!inDesktop) return;
     let unlistenFrame: (() => void) | null = null;
     let unlistenStop: (() => void) | null = null;
+    let unlistenCalibProgress: (() => void) | null = null;
+    let unlistenCalibStop: (() => void) | null = null;
 
     void (async () => {
       try {
@@ -709,6 +818,12 @@
         unlistenStop = await onKeyTesterStopped(() => {
           testerRunning = false;
         });
+        unlistenCalibProgress = await onCalibrationProgress((prog) => {
+          calibrationProgress = prog;
+        });
+        unlistenCalibStop = await onCalibrationStopped(() => {
+          calibrationRunning = false;
+        });
       } catch (err) {
         error = normalizeIpcError(err);
       }
@@ -722,8 +837,13 @@
       if (testerRunning) {
         void stopKeyTester();
       }
+      if (calibrationRunning) {
+        void cancelManualCalibration();
+      }
       unlistenFrame?.();
       unlistenStop?.();
+      unlistenCalibProgress?.();
+      unlistenCalibStop?.();
     };
   });
 </script>
@@ -766,7 +886,7 @@
       {#if snapshot && enabledProfiles.length > 0}
         <select
           aria-label={m.label_active_profile()}
-          disabled={busy}
+          disabled={busy || calibrationRunning}
           value={snapshot.profiles.activeIndex}
           onchange={(event) =>
             handleHeaderProfileSelect(Number(event.currentTarget.value))}
@@ -799,10 +919,12 @@
               ? "bg-primary text-primary-foreground hover:opacity-90"
               : "border border-border bg-background text-foreground hover:bg-accent"
           }`}
-          disabled={busy || testerRunning}
+          disabled={busy || testerRunning || calibrationRunning}
           title={testerRunning
             ? m.save_blocked_tester()
-            : m.action_save_flash()}
+            : calibrationRunning
+              ? m.save_blocked_calib()
+              : m.action_save_flash()}
           onclick={handleSaveToFlash}
         >
           <Save class="size-3.5" />
@@ -1104,11 +1226,18 @@
               {testerRunning}
               {telemetry}
               {telemetryFrames}
+              {calibrationRunning}
+              {calibrationProgress}
+              {lastCalibrationResult}
               {busy}
               onStartTester={handleStartTester}
               onStopTester={handleStopTester}
               onSetSwitchBodies={handleSetSwitchBodies}
               onSetAutoCalibration={handleSetAutoCalibration}
+              onStartCalibration={handleStartCalibration}
+              onCancelCalibration={() => handleCancelCalibration(false)}
+              onFinishCalibration={handleFinishCalibration}
+              onUndoCalibration={handleUndoCalibration}
             />
           {:else}
             <SystemPanel
@@ -1117,6 +1246,7 @@
               {firmwareStatus}
               {hasUnsavedChanges}
               {testerRunning}
+              {calibrationRunning}
               {busy}
               onRefreshInfo={handleRefreshInfo}
               onReloadConfig={handleReadConfig}

@@ -7,6 +7,8 @@
     type SelectionRect,
   } from "$lib/selection.js";
   import type {
+    CalibrationKeyProgress,
+    CalibrationSessionSnapshot,
     KeyEntry,
     KeyLayer,
     KeyRgb,
@@ -24,13 +26,15 @@
       | "performance"
       | "advanced"
       | "tester"
-      | "switches";
+      | "switches"
+      | "calibration";
     layer?: KeyLayer;
     perKeyRgb?: KeyRgb[];
     performance?: PerformanceConfig;
     switches?: SwitchType[];
     switchPresets?: SwitchPresetInfo[];
     telemetry?: TelemetryFrame | null;
+    calibrationSession?: CalibrationSessionSnapshot | null;
     selectedIndices: number[];
     onSelect: (index: number) => void;
     onSelectMany?: (indices: number[]) => void;
@@ -46,6 +50,7 @@
     switches = [],
     switchPresets = [],
     telemetry = null,
+    calibrationSession = null,
     selectedIndices,
     onSelect,
     onSelectMany,
@@ -202,6 +207,10 @@
         const sw =
           mode === "switches" ? switchOverlay(switches[slot.index]) : null;
         const live = mode === "tester" ? testerOverlay(slot.index) : null;
+        const cal: CalibrationKeyProgress | null =
+          mode === "calibration"
+            ? (calibrationSession?.keys[slot.index] ?? null)
+            : null;
         return {
           slot,
           entry,
@@ -212,6 +221,7 @@
           adv,
           sw,
           live,
+          cal,
         };
       }),
     ),
@@ -327,7 +337,9 @@
             class={`relative flex h-12 min-w-0 flex-col items-center justify-center overflow-hidden rounded-md border px-1 text-center shadow-[0_2px_0_0_rgba(0,0,0,0.08)] transition-colors dark:shadow-[0_2px_0_0_rgba(0,0,0,0.45)] ${
               cell.isSelected
                 ? "border-primary bg-primary/15 ring-2 ring-primary/70"
-                : "border-border bg-card hover:border-foreground/30 hover:bg-accent"
+                : cell.cal?.calibrated
+                  ? "border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/20"
+                  : "border-border bg-card hover:border-foreground/30 hover:bg-accent"
             } ${cell.isFixedFn ? "opacity-65" : ""}`}
             onclick={() => handleKeyClick(cell.slot.index)}
             oncontextmenu={(event) => handleContext(event, cell.slot.index)}
@@ -393,6 +405,16 @@
             {:else if mode === "tester" && cell.live}
               <span class="relative font-mono text-[9px] text-muted-foreground">
                 {cell.live.pct}%
+              </span>
+            {:else if mode === "calibration" && cell.cal}
+              <span
+                class={`relative max-w-full truncate font-mono text-[9px] ${
+                  cell.cal.calibrated
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {cell.cal.calibrated ? "OK" : cell.cal.currentAdc >> 4}
               </span>
             {:else}
               <span

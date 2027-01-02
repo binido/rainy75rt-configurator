@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
-    BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, ComboKeyConfig, ConfigBackup, DeviceSnapshot,
-    DksActionInput, DksKeyConfig, DksTriggerMode, Error, FirmwareEdition, ImportOptions, KEY_COUNT,
-    KEYCODE_EMPTY, KeyLayer, KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate,
-    RT_SENSITIVITY_WARN_UM, Rainy75RtClient, SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE,
-    VENDOR_ID, compute_travel_percent, dynamic_effect_presets, enumerate_devices,
-    fixed_switch_presets, game_presets, supported_keycodes,
+    BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, CalibrationAccumulator, ComboKeyConfig,
+    ConfigBackup, DeviceSnapshot, DksActionInput, DksKeyConfig, DksTriggerMode, Error,
+    FirmwareEdition, ImportOptions, KEY_COUNT, KEYCODE_EMPTY, KeyLayer, KeyMode,
+    LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM, Rainy75RtClient,
+    SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID, compute_travel_percent,
+    dynamic_effect_presets, enumerate_devices, fixed_switch_presets, game_presets,
+    supported_keycodes,
 };
 use serde::Serialize;
 
@@ -699,7 +700,7 @@ fn build_cli() -> Command {
                 )
                 .arg(backup_arg.clone())
                 .arg(save_arg)
-                .arg(json_arg),
+                .arg(json_arg.clone()),
         )
         .subcommand(
             Command::new("save")
@@ -709,14 +710,40 @@ fn build_cli() -> Command {
         .subcommand(
             Command::new("reboot")
                 .about("Reboot the keyboard MCU via opcode 0xFF (discards unsaved RAM edits)")
-                .arg(path_arg)
-                .arg(backup_arg)
+                .arg(path_arg.clone())
+                .arg(backup_arg.clone())
                 .arg(
                     Arg::new("yes")
                         .long("yes")
                         .action(ArgAction::SetTrue)
                         .help("Confirm rebooting the connected keyboard"),
                 ),
+        )
+        .subcommand(
+            Command::new("calibrate")
+                .about("Stream manual 0xFE calibration and optionally write verified ADC bounds")
+                .arg(path_arg)
+                .arg(
+                    Arg::new("duration")
+                        .long("duration")
+                        .value_parser(value_parser!(u64).range(1..=120))
+                        .default_value("12")
+                        .help("Seconds to listen for full key presses (1..120)"),
+                )
+                .arg(
+                    Arg::new("apply")
+                        .long("apply")
+                        .action(ArgAction::SetTrue)
+                        .help("Write merged top_value/bot_value for calibrated keys (dry-run if omitted)"),
+                )
+                .arg(
+                    Arg::new("no-save")
+                        .long("no-save")
+                        .action(ArgAction::SetTrue)
+                        .help("Keep updated calibration bounds in RAM only instead of calling Save (0x02)"),
+                )
+                .arg(backup_arg)
+                .arg(json_arg.clone()),
         )
 }
 
@@ -972,6 +999,14 @@ fn main() -> ExitCode {
             sub.get_one::<String>("path").map(String::as_str),
             sub.get_one::<String>("backup").map(String::as_str),
             sub.get_flag("yes"),
+        ),
+        Some(("calibrate", sub)) => cmd_calibrate(
+            sub.get_one::<String>("path").map(String::as_str),
+            *sub.get_one::<u64>("duration").expect("default"),
+            sub.get_flag("apply"),
+            !sub.get_flag("no-save"),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("json"),
         ),
         _ => unreachable!("subcommand_required is set"),
     };
@@ -1963,6 +1998,103 @@ fn cmd_reboot(
     }
     client.reboot_keyboard()?;
     println!("Reboot command (0xFF) sent. Wait ~2.5 s for USB re-enumeration before reconnecting.");
+    Ok(())
+}
+
+fn cmd_calibrate(
+    hid_path: Option<&str>,
+    duration_secs: u64,
+    apply: bool,
+    save: bool,
+    backup_out: Option<&str>,
+    as_json: bool,
+) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let existing = client.read_calibration_config()?;
+    if let Some(out) = backup_out {
+        let json = serde_json::to_string_pretty(&existing)
+            .map_err(|err| Error::Transport(format!("failed to serialize calibration: {err}")))?;
+        fs::write(out, json).map_err(|err| {
+            Error::Transport(format!("failed to write calibration backup '{out}': {err}"))
+        })?;
+        if !as_json {
+            println!("Saved pre-calibration ADC bounds to {out}.");
+        }
+    }
+
+    if !as_json {
+        println!(
+            "Manual calibration started (0xFE) for {duration_secs}s. Press keys fully to bottom-out..."
+        );
+    }
+
+    let mut acc = CalibrationAccumulator::new();
+    client.start_calibration_stream()?;
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(duration_secs);
+    let mut retried = false;
+    let mut last_count = 0usize;
+
+    while Instant::now() < deadline {
+        match client.poll_telemetry_frame(Duration::from_millis(50))? {
+            Some(frame) => {
+                let snap = acc.ingest_raw(&frame.raw_adc)?;
+                if !as_json && snap.calibrated_count != last_count {
+                    last_count = snap.calibrated_count;
+                    println!(
+                        "  calibrated {}/{} key(s) (frames={})",
+                        snap.calibrated_count, KEY_COUNT, snap.frames_received
+                    );
+                }
+            }
+            None => {
+                if !retried
+                    && acc.snapshot(true).frames_received == 0
+                    && started.elapsed() >= Duration::from_millis(250)
+                {
+                    retried = true;
+                    client.start_calibration_stream()?;
+                }
+            }
+        }
+    }
+
+    client.stop_calibration_stream()?;
+    let final_snap = acc.snapshot(false);
+
+    if !apply {
+        client.disconnect();
+        if as_json {
+            print_json(&final_snap);
+            return Ok(());
+        }
+        println!(
+            "Dry run finished: {} frame(s), {}/{} key(s) passed >7000 ADC span. Re-run with --apply to write bounds.",
+            final_snap.frames_received, final_snap.calibrated_count, KEY_COUNT
+        );
+        return Ok(());
+    }
+
+    std::thread::sleep(Duration::from_millis(100));
+    let fresh_existing = client.read_calibration_config()?;
+    let merged = acc.merge_into(&fresh_existing)?;
+    let written = client.write_calibration_bounds(&merged.top_adc, &merged.bottom_adc, save)?;
+    client.disconnect();
+
+    if as_json {
+        print_json(&serde_json::json!({
+            "updatedKeys": merged.updated_keys,
+            "savedToFlash": save,
+            "calibration": written,
+        }));
+        return Ok(());
+    }
+
+    println!(
+        "Calibration applied to {} key(s) and verified [{}].",
+        merged.updated_keys.len(),
+        if save { "saved to flash" } else { "RAM only" }
+    );
     Ok(())
 }
 

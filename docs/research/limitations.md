@@ -9,17 +9,22 @@ the physical Rainy 75 RT (`v0.0.43`).
 
 - **Confirmed on physical hardware**: heartbeat `0x00`, read `0x04` (25
   addresses), write `0x03` (ack `BE 03 05 00 ED`, verified across keymap,
-  lighting, Hall-effect, SOCD, Combo/DKS, `key_configName`, and
-  `configSwitch3`), idempotent save `0x02` (confirmed to emit no HID ack on
-  `v0.0.43`), and profile switch `0xC0` (echoes `BE C0 06 00 cfg ED` after
-  ~219 ms with no USB disconnect).
-- **Not sent** (so behaviour remains Documented, not Confirmed): reboot
-  `0xFF`, reset profile `0xEE`, factory recovery `0xEF`, calibration
-  start/stop `0xFE`, DFU `0xFC`, serial query `0x1D`, firmware update status
-  `0x74`, and all firmware-download opcodes (`0x80`–`0x83`).
+  lighting, Hall-effect, SOCD, Combo/DKS, `key_body`, `auto_calib_enable`,
+  `top_value`/`bot_value`, `key_configName`, and `configSwitch3`), idempotent
+  save `0x02` (confirmed to emit no HID ack on `v0.0.43`), MCU serial query
+  `0x1D` (`BE 1D 15 00 <16B> ED`, 0.36 ms), firmware edition query `0x74`
+  (silent on Standard retail firmware -> `0.0.47.uf2`), profile switch `0xC0`
+  (echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect), manual
+  calibration stream `0xFE` (`0xFE 01` autonomous ~83.3 Hz 979-byte `0xFD`
+  stream, `0xFE 00` immediate stop with 0 stray frames), and guarded keyboard
+  reboot `0xFF` (no ack, USB drop ~236 ms, re-enumeration ~2.2–2.3 s, 0 diffs
+  on saved flash).
+- **Not sent** (so behaviour remains Documented, not Confirmed): reset profile
+  `0xEE`, factory recovery `0xEF`, DFU `0xFC`, and all wireless
+  firmware-download opcodes (`0x80`–`0x83`).
 - Consequences:
-  - Cold power-cycle persistence of a mutated `0x02` save (vs. unsaved RAM),
-    calibration writes, and reset/DFU effects remain untested on hardware.
+  - Cold power-cycle persistence of a mutated `0x02` save (vs. unsaved RAM)
+    and destructive reset/DFU effects remain untested on hardware.
   - `currentConfig` bytes 1–3, 5–7, and 9–11 remain unidentified (always zero
     on live unit), although `0x8008xxxx` per-profile banking vs. `0x8007xxxx`
     global storage is now Confirmed.
@@ -45,9 +50,9 @@ the physical Rainy 75 RT (`v0.0.43`).
 - **Settings button on WOBHub**: clicking it did not open a visible dialog in
   the Orca browser session; its content is not documented beyond strings found
   in bundles (version, copyright, OPPO Sans font notice).
-- **Rainy 75 RT NetBar variant**: whether the connected keyboard is a NetBar
-  device depends on the `0x74` query which was not sent; firmware currently
-  reports v0.0.43.
+- **Rainy 75 RT NetBar variant**: confirmed Standard edition on our unit via
+  `0x74` (silent within 200–500 ms -> `0.0.47.uf2`); actual NetBar reply bytes
+  remain unobserved without NetBar hardware.
 - **Macros**: the legacy app contains macro UI (`MacroPage` / `MacroPageNew`)
   for other devices (e.g. standard Rainy 75, Rainy 98), but Rainy 75 RT hides
   the Macro navigation item and has no macro protocol methods. Macro details
@@ -136,8 +141,8 @@ build is primarily via device capability flags, not runtime version checks.
   are only inferable from UI drawing logic; mark **Inferred/Unknown**.
 - `key_Rgb_public[2]` (live value `1`) and `key_dynamic` mapping for other
   `lightListType` devices are unidentified; mark **Unknown**.
-- `getSerialNumber` (`0x1D`) display format (bytes 4..19 rendered as hex
-  string) was not executed on hardware; only USB iSerial `20240728` was
-  confirmed via sysfs/lsusb.
+- `getSerialNumber` (`0x1D`) confirmed on hardware (0.36 ms): returns 21-byte
+  `BE 1D 15 00 <16B> ED`, rendered as 32-char lowercase hex
+  `d949d444568af4c40b6d603c9cfc7a7d` alongside USB iSerial `20240728`.
 - HID interface 1 consumer-control report details beyond the descriptor were
   not exercised; normal keyboard typing/media behavior is out of scope.

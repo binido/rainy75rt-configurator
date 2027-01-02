@@ -2,11 +2,11 @@ use crate::error::Error;
 use crate::model::TelemetryFrame;
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::{
-    CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD,
-    MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ,
-    OPCODE_READ_ALT, OPCODE_REBOOT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE,
-    PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE, SERIAL_BYTES_LEN, SERIAL_FRAME_LEN,
-    SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
+    CALIBRATION_CMD_LEN, CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT,
+    MAX_READ_PAYLOAD, MAX_WRITE_PAYLOAD, OPCODE_CALIBRATION, OPCODE_CONFIG_CHANGE,
+    OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT, OPCODE_REBOOT, OPCODE_SAVE,
+    OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE,
+    SERIAL_BYTES_LEN, SERIAL_FRAME_LEN, SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -99,6 +99,18 @@ pub fn encode_firmware_status_request() -> [u8; REPORT_SIZE] {
 /// Encodes a confirmed keyboard reboot command (`0xFF`) into a 1024-byte report.
 pub fn encode_reboot_request() -> [u8; REPORT_SIZE] {
     encode_short_command(OPCODE_REBOOT)
+}
+
+/// Encodes a confirmed manual calibration stream start (`true`) or stop (`false`) frame (`0xFE`).
+pub fn encode_calibration_request(start: bool) -> [u8; REPORT_SIZE] {
+    let mut report = [0u8; REPORT_SIZE];
+    report[0] = FRAME_START;
+    report[1] = OPCODE_CALIBRATION;
+    report[2] = CALIBRATION_CMD_LEN as u8;
+    report[3] = 0x00;
+    report[4] = u8::from(start);
+    report[5] = FRAME_END;
+    report
 }
 
 fn encode_short_command(opcode: u8) -> [u8; REPORT_SIZE] {

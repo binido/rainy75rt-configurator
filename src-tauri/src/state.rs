@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use rainy75rt_core::{DetectedDevice, DeviceSummary, Error, HidapiTransport, Rainy75RtClient};
+use rainy75rt_core::{
+    CalibrationAccumulator, DetectedDevice, DeviceSummary, Error, HidapiTransport, Rainy75RtClient,
+};
 use serde::Serialize;
 
 /// Active exclusive HID session held by the Tauri backend.
@@ -18,6 +20,9 @@ pub struct AppState {
     pub session: Arc<Mutex<Option<ConnectedSession>>>,
     pub tester_running: Arc<AtomicBool>,
     pub tester_handle: Mutex<Option<JoinHandle<()>>>,
+    pub calibration_running: Arc<AtomicBool>,
+    pub calibration_handle: Mutex<Option<JoinHandle<()>>>,
+    pub calibration_accumulator: Arc<Mutex<Option<CalibrationAccumulator>>>,
 }
 
 impl AppState {
@@ -28,6 +33,34 @@ impl AppState {
             && let Some(handle) = guard.take()
         {
             let _ = handle.join();
+        }
+    }
+
+    /// Stops the calibration polling thread without clearing the accumulated samples.
+    pub fn stop_calibration_thread(&self) {
+        self.calibration_running.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.calibration_handle.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    /// Cancels any active manual calibration stream, clears samples, and sends `0xFE 00` if connected.
+    pub fn cancel_calibration(&self) {
+        self.stop_calibration_thread();
+        let had_session = self
+            .calibration_accumulator
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .is_some();
+        if had_session
+            && let Ok(mut guard) = self.session.lock()
+            && let Some(active) = guard.as_mut()
+            && active.client.is_connected()
+        {
+            let _ = active.client.stop_calibration_stream();
         }
     }
 }

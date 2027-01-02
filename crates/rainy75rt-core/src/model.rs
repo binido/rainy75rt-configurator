@@ -321,6 +321,50 @@ pub struct CalibrationConfig {
     pub bottom_adc: Vec<u16>,
 }
 
+/// Magnetic sensor ADC polarity detected on the first calibration frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CalibrationDirection {
+    /// Resting ADC above 32768, pressing raises ADC toward `bot_value`.
+    RisingOnPress,
+    /// Resting ADC at or below 32768, pressing lowers ADC toward `bot_value`.
+    FallingOnPress,
+}
+
+/// Per-key live tracking state during a manual `0xFE` calibration session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationKeyProgress {
+    pub key_index: u8,
+    pub direction: CalibrationDirection,
+    pub current_adc: u16,
+    pub min_adc: u16,
+    pub max_adc: u16,
+    pub span: u16,
+    pub calibrated: bool,
+}
+
+/// Live manual calibration progress snapshot emitted to the UI and CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationSessionSnapshot {
+    pub active: bool,
+    pub frames_received: u64,
+    pub calibrated_count: usize,
+    pub can_finish: bool,
+    pub keys: Vec<CalibrationKeyProgress>,
+}
+
+/// Outcome returned after finishing manual calibration and writing verified ADC bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationApplyResult {
+    pub calibration: CalibrationConfig,
+    pub previous_calibration: CalibrationConfig,
+    pub updated_keys: Vec<u8>,
+    pub saved_to_flash: bool,
+}
+
 /// Static descriptor for one of the four fixed Rainy 75 RT magnetic switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

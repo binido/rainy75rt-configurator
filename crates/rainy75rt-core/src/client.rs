@@ -14,9 +14,9 @@ use crate::model::{
     PerformanceConfig, PerformanceUpdate, ProfileState, SocdQuickPair, SwitchType, TelemetryFrame,
 };
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
-    encode_profile_switch_request, encode_read_request, encode_reboot_request, encode_save_request,
-    encode_serial_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_calibration_request, encode_firmware_status_request,
+    encode_heartbeat_request, encode_profile_switch_request, encode_read_request,
+    encode_reboot_request, encode_save_request, encode_serial_request, encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -31,10 +31,11 @@ use crate::protocol::memory::{
     REGION_TOP_VALUE, bind_mode_address, bind_setting_address, build_game_preset,
     decode_advanced_key_slot, decode_calibration_config, decode_firmware_version,
     decode_keymap_config, decode_lighting_config, decode_performance_config, decode_profile_state,
-    decode_switch_bodies, encode_combo_slot_parts, encode_dks_slot, encode_dynamic_effect_option,
-    encode_per_key_lighting, encode_performance_regions, encode_profile_name, encode_switch_bodies,
-    key_slot_address, profile_enable_address, profile_name_address, socd_slot_address,
-    validate_brightness, validate_normal_ordering, validate_sleep_timeout,
+    decode_switch_bodies, encode_calibration_bounds, encode_combo_slot_parts, encode_dks_slot,
+    encode_dynamic_effect_option, encode_per_key_lighting, encode_performance_regions,
+    encode_profile_name, encode_switch_bodies, key_slot_address, profile_enable_address,
+    profile_name_address, socd_slot_address, validate_brightness, validate_normal_ordering,
+    validate_sleep_timeout,
 };
 use crate::protocol::{
     KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
@@ -80,6 +81,7 @@ pub struct Rainy75RtClient<T: HidTransport> {
     transport: T,
     config: ClientConfig,
     connected: bool,
+    calibration_active: bool,
     last_io_at: Option<Instant>,
     last_heartbeat_at: Option<Instant>,
 }
@@ -99,6 +101,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
             transport,
             config,
             connected: true,
+            calibration_active: false,
             last_io_at: None,
             last_heartbeat_at: None,
         }
@@ -139,6 +142,13 @@ impl<T: HidTransport> Rainy75RtClient<T> {
     }
 
     fn drain_before_close(&mut self) {
+        if self.calibration_active {
+            let stop = encode_calibration_request(false);
+            let _ = self.transport.write_report(&stop);
+            self.calibration_active = false;
+            self.last_io_at = Some(Instant::now());
+        }
+
         // Firmware v0.0.43 soft-resets USB on Linux if hidraw closes while a 50-frame 0xFD
         // burst is active or within ~50 ms of the last HID transaction.
         if let Some(hb_at) = self.last_heartbeat_at
@@ -1342,6 +1352,64 @@ impl<T: HidTransport> Rainy75RtClient<T> {
     ) -> Result<CalibrationConfig, Error> {
         self.write_and_verify(REGION_AUTO_CALIB_ENABLE.address, &[u8::from(enabled)])?;
         if save {
+            self.save_to_flash()?;
+        }
+        self.read_calibration_config()
+    }
+
+    /// Starts the autonomous ~83 Hz 979-byte `0xFD` calibration stream via opcode `0xFE 01`.
+    pub fn start_calibration_stream(&mut self) -> Result<(), Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+        // Do not send 0x00 heartbeats while 0xFE 01 is active because firmware v0.0.43 cancels
+        // the 979-byte calibration stream when 0x00 arrives.
+        let req = encode_calibration_request(true);
+        self.write_report_tracked(&req)?;
+        self.calibration_active = true;
+        Ok(())
+    }
+
+    /// Stops the `0xFE` calibration stream (`0xFE 00`) and drains any trailing `0xFD` frames.
+    pub fn stop_calibration_stream(&mut self) -> Result<(), Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+        let req = encode_calibration_request(false);
+        self.write_report_tracked(&req)?;
+        self.calibration_active = false;
+
+        if !self.config.telemetry_drain_idle.is_zero() {
+            let deadline = Instant::now() + self.config.telemetry_drain_idle * 4;
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining.is_zero() {
+                    break;
+                }
+                let wait = remaining.min(self.config.telemetry_drain_idle);
+                match self.transport.read_report_timeout(wait) {
+                    Ok(Some(_)) => continue,
+                    Ok(None) => break,
+                    Err(err) => return Err(self.handle_transport_error(err)),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes validated 81-key `top_value` and `bot_value` ADC tables with readback verify and optional save.
+    pub fn write_calibration_bounds(
+        &mut self,
+        top_adc: &[u16],
+        bottom_adc: &[u16],
+        save: bool,
+    ) -> Result<CalibrationConfig, Error> {
+        let (top_buf, bot_buf) = encode_calibration_bounds(top_adc, bottom_adc)?;
+        self.write_and_verify(REGION_TOP_VALUE.address, &top_buf)?;
+        self.write_and_verify(REGION_BOT_VALUE.address, &bot_buf)?;
+        if save {
+            if !self.config.retry_delay.is_zero() {
+                thread::sleep(self.config.retry_delay * 2);
+            }
             self.save_to_flash()?;
         }
         self.read_calibration_config()

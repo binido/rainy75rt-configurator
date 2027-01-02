@@ -9,7 +9,9 @@
   } from "$lib/layout.js";
   import KeyboardGrid from "./KeyboardGrid.svelte";
   import type {
+    CalibrationApplyResult,
     CalibrationConfig,
+    CalibrationSessionSnapshot,
     KeyEntry,
     SwitchPresetInfo,
     SwitchType,
@@ -24,11 +26,18 @@
     testerRunning: boolean;
     telemetry: TelemetryFrame | null;
     telemetryFrames: number;
+    calibrationRunning: boolean;
+    calibrationProgress: CalibrationSessionSnapshot | null;
+    lastCalibrationResult: CalibrationApplyResult | null;
     busy: boolean;
     onStartTester: () => void;
     onStopTester: () => void;
     onSetSwitchBodies: (keyIndices: number[], switchType: SwitchType) => void;
     onSetAutoCalibration: (enabled: boolean, save: boolean) => void;
+    onStartCalibration: () => void;
+    onCancelCalibration: () => void;
+    onFinishCalibration: (save: boolean) => void;
+    onUndoCalibration: () => void;
   }
 
   let {
@@ -39,11 +48,18 @@
     testerRunning,
     telemetry,
     telemetryFrames,
+    calibrationRunning,
+    calibrationProgress,
+    lastCalibrationResult,
     busy,
     onStartTester,
     onStopTester,
     onSetSwitchBodies,
     onSetAutoCalibration,
+    onStartCalibration,
+    onCancelCalibration,
+    onFinishCalibration,
+    onUndoCalibration,
   }: Props = $props();
 
   let subTab = $state<"tester" | "switches" | "calibration">("tester");
@@ -52,7 +68,12 @@
   let chosenSwitchRaw = $state<number>(1);
   let pendingSwitchConfirm = $state(false);
   let saveAutoCalibImmediately = $state(true);
+  let saveManualCalibToFlash = $state(true);
   let showCalibTable = $state(false);
+
+  const inspectedCalKey = $derived(
+    calibrationProgress?.keys[inspectedKey] ?? null,
+  );
 
   const inspectedEntry = $derived(keys[inspectedKey] ?? null);
   const inspectedPreset = $derived.by(() => {
@@ -76,6 +97,13 @@
   function switchSubTab(next: "tester" | "switches" | "calibration") {
     if (subTab === "tester" && next !== "tester" && testerRunning) {
       onStopTester();
+    }
+    if (
+      subTab === "calibration" &&
+      next !== "calibration" &&
+      calibrationRunning
+    ) {
+      onCancelCalibration();
     }
     subTab = next;
   }
@@ -361,6 +389,128 @@
       </div>
     {:else}
       <div class="mt-4 space-y-4 text-xs">
+        <div class="rounded-md border border-border/80 p-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="font-semibold">{m.calib_manual_title()}</div>
+              <p class="mt-0.5 text-muted-foreground">
+                {m.calib_manual_hint()}
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              {#if calibrationRunning}
+                <span class="font-mono text-muted-foreground">
+                  {m.calib_manual_progress()}:
+                  <strong class="text-foreground">
+                    {calibrationProgress?.calibratedCount ?? 0} / 81
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  disabled={busy || !calibrationProgress?.canFinish}
+                  onclick={() => onFinishCalibration(saveManualCalibToFlash)}
+                >
+                  {m.calib_manual_finish()}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
+                  disabled={busy}
+                  onclick={onCancelCalibration}
+                >
+                  {m.calib_manual_cancel()}
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  disabled={busy}
+                  onclick={onStartCalibration}
+                >
+                  {m.calib_manual_start()}
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          <label class="mt-2.5 flex items-center gap-2 text-muted-foreground">
+            <input
+              type="checkbox"
+              bind:checked={saveManualCalibToFlash}
+              disabled={busy}
+              class="size-3.5"
+            />
+            <span>{m.calib_manual_save_flash()}</span>
+          </label>
+
+          {#if calibrationRunning}
+            <div class="mt-3">
+              <KeyboardGrid
+                {keys}
+                mode="calibration"
+                calibrationSession={calibrationProgress}
+                selectedIndices={[inspectedKey]}
+                onSelect={(idx) => (inspectedKey = idx)}
+              />
+            </div>
+
+            {#if inspectedEntry && inspectedCalKey}
+              <div
+                class="mt-3 grid grid-cols-1 gap-3 rounded-md border border-border/70 bg-background p-2.5 sm:grid-cols-3"
+              >
+                <div>
+                  <div class="text-muted-foreground">
+                    {m.tester_selected_key()}
+                  </div>
+                  <div class="mt-0.5 font-mono font-semibold">
+                    #{inspectedEntry.index}
+                    {inspectedEntry.mainLabel}
+                  </div>
+                </div>
+                <div>
+                  <div class="text-muted-foreground">
+                    {m.calib_manual_selected_live()}
+                  </div>
+                  <div class="mt-0.5 font-mono">
+                    {inspectedCalKey.currentAdc >> 4} /
+                    {inspectedCalKey.maxAdc >> 4} /
+                    {inspectedCalKey.minAdc >> 4}
+                  </div>
+                </div>
+                <div>
+                  <div class="text-muted-foreground">
+                    {m.calib_manual_span()}
+                  </div>
+                  <div class="mt-0.5 font-mono">
+                    {inspectedCalKey.span}
+                    {inspectedCalKey.calibrated ? "(OK)" : "(>7000)"}
+                  </div>
+                </div>
+              </div>
+            {/if}
+          {/if}
+
+          {#if lastCalibrationResult && !calibrationRunning}
+            <div
+              class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5"
+            >
+              <span>
+                {m.calib_manual_applied()} ({lastCalibrationResult.updatedKeys
+                  .length} keys)
+              </span>
+              <button
+                type="button"
+                class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+                disabled={busy}
+                onclick={onUndoCalibration}
+              >
+                {m.calib_manual_undo()}
+              </button>
+            </div>
+          {/if}
+        </div>
+
         <div class="rounded-md border border-border/80 p-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -370,7 +520,7 @@
             <input
               type="checkbox"
               checked={calibration.autoCalibrationEnabled}
-              disabled={busy}
+              disabled={busy || calibrationRunning}
               onchange={(e) =>
                 onSetAutoCalibration(
                   e.currentTarget.checked,
@@ -383,6 +533,7 @@
             <input
               type="checkbox"
               bind:checked={saveAutoCalibImmediately}
+              disabled={calibrationRunning}
               class="size-3.5"
             />
             <span>{m.calib_auto_save()}</span>
@@ -392,11 +543,6 @@
         <div class="rounded-md border border-border/80 p-3">
           <div class="font-semibold">{m.calib_offline_title()}</div>
           <p class="mt-1 text-muted-foreground">{m.calib_offline_steps()}</p>
-          <p
-            class="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300"
-          >
-            {m.calib_manual_gated_note()}
-          </p>
         </div>
 
         <div>

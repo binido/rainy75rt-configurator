@@ -1251,3 +1251,38 @@ pub fn decode_calibration_config(
         bottom_adc,
     })
 }
+
+/// Validates and encodes 81 per-key `top_value` and `bot_value` ADC tables into 162-byte buffers.
+pub fn encode_calibration_bounds(
+    top_adc: &[u16],
+    bottom_adc: &[u16],
+) -> Result<([u8; KEY_COUNT * 2], [u8; KEY_COUNT * 2]), Error> {
+    if top_adc.len() != KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "top_value table must have {KEY_COUNT} entries, got {}",
+            top_adc.len()
+        )));
+    }
+    if bottom_adc.len() != KEY_COUNT {
+        return Err(Error::InvalidParameter(format!(
+            "bot_value table must have {KEY_COUNT} entries, got {}",
+            bottom_adc.len()
+        )));
+    }
+
+    let mut top_buf = [0u8; KEY_COUNT * 2];
+    let mut bot_buf = [0u8; KEY_COUNT * 2];
+    for idx in 0..KEY_COUNT {
+        let top = top_adc[idx];
+        let bot = bottom_adc[idx];
+        if top == 0 || top == u16::MAX || bot == 0 || bot == u16::MAX || top == bot {
+            return Err(Error::InvalidParameter(format!(
+                "invalid calibration ADC bounds at key #{idx}: top={top}, bottom={bot}"
+            )));
+        }
+        let off = idx * 2;
+        top_buf[off..off + 2].copy_from_slice(&top.to_le_bytes());
+        bot_buf[off..off + 2].copy_from_slice(&bot.to_le_bytes());
+    }
+    Ok((top_buf, bot_buf))
+}

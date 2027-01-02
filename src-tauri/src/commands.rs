@@ -4,13 +4,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rainy75rt_core::{
-    AdvancedKeySlot, BackupRestoreScope, CalibrationConfig, ComboKeyConfig, ConfigBackup,
-    DetectedDevice, DeviceSnapshot, DeviceSummary, DksKeyConfig, DynamicEffectPreset, Error,
-    FirmwareStatusInfo, GamePresetInfo, ImportOptions, ImportResult, KeyLayer, KeycodeInfo,
-    KeymapConfig, LightingConfig, LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig,
-    PerformanceUpdate, ProfileState, Rainy75RtClient, SocdQuickPair, SwitchPresetInfo, SwitchType,
-    dynamic_effect_presets, enumerate_devices, fixed_switch_presets, game_presets,
-    supported_keycodes,
+    AdvancedKeySlot, BackupRestoreScope, CalibrationAccumulator, CalibrationApplyResult,
+    CalibrationConfig, ComboKeyConfig, ConfigBackup, DetectedDevice, DeviceSnapshot, DeviceSummary,
+    DksKeyConfig, DynamicEffectPreset, Error, FirmwareStatusInfo, GamePresetInfo, ImportOptions,
+    ImportResult, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig, LightingGlobalUpdate,
+    PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState, Rainy75RtClient,
+    SocdQuickPair, SwitchPresetInfo, SwitchType, dynamic_effect_presets, enumerate_devices,
+    fixed_switch_presets, game_presets, supported_keycodes,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -94,6 +94,7 @@ pub async fn connect_device(
     path: Option<String>,
 ) -> Result<ConnectionStatus, IpcError> {
     state.stop_tester();
+    state.cancel_calibration();
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         let mut guard = session_lock
@@ -129,6 +130,7 @@ pub async fn connect_device(
 #[tauri::command]
 pub async fn disconnect_device(state: State<'_, AppState>) -> Result<ConnectionStatus, IpcError> {
     state.stop_tester();
+    state.cancel_calibration();
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         let mut guard = session_lock
@@ -301,6 +303,7 @@ pub async fn save_to_flash(state: State<'_, AppState>) -> Result<(), IpcError> {
 #[tauri::command]
 pub async fn reboot_keyboard(state: State<'_, AppState>) -> Result<ConnectionStatus, IpcError> {
     state.stop_tester();
+    state.cancel_calibration();
     let session_lock = Arc::clone(&state.session);
     run_blocking(move || {
         let mut guard = session_lock
@@ -655,6 +658,7 @@ pub async fn set_auto_calibration(
 #[tauri::command]
 pub async fn start_key_tester(app: AppHandle, state: State<'_, AppState>) -> Result<(), IpcError> {
     state.stop_tester();
+    state.cancel_calibration();
 
     {
         let guard = state
@@ -738,4 +742,202 @@ pub async fn start_key_tester(app: AppHandle, state: State<'_, AppState>) -> Res
 pub async fn stop_key_tester(state: State<'_, AppState>) -> Result<(), IpcError> {
     state.stop_tester();
     Ok(())
+}
+
+/// Starts manual per-key calibration (`0xFE 01`) and emits live `calibration-progress` events.
+#[tauri::command]
+pub async fn start_manual_calibration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), IpcError> {
+    state.stop_tester();
+    state.cancel_calibration();
+
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.start_calibration_stream()
+        })
+    })
+    .await?;
+
+    {
+        let mut acc_guard = state
+            .calibration_accumulator
+            .lock()
+            .map_err(|_| IpcError::internal("calibration lock poisoned"))?;
+        *acc_guard = Some(CalibrationAccumulator::new());
+    }
+
+    let running = Arc::clone(&state.calibration_running);
+    let session_lock = Arc::clone(&state.session);
+    let acc_lock = Arc::clone(&state.calibration_accumulator);
+    running.store(true, Ordering::SeqCst);
+
+    let handle = thread::spawn(move || {
+        let started_at = Instant::now();
+        let mut retried_start = false;
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let mut last_calibrated_count = 0usize;
+
+        while running.load(Ordering::SeqCst) {
+            let poll_result = {
+                let Ok(mut guard) = session_lock.lock() else {
+                    break;
+                };
+                let Some(active) = guard.as_mut() else {
+                    break;
+                };
+                if !active.client.is_connected() {
+                    *guard = None;
+                    break;
+                }
+                let res = active
+                    .client
+                    .poll_telemetry_frame(Duration::from_millis(30));
+                if matches!(res, Ok(None))
+                    && !retried_start
+                    && last_calibrated_count == 0
+                    && started_at.elapsed() >= Duration::from_millis(250)
+                {
+                    let has_frames = acc_lock
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|a| a.snapshot(true).frames_received > 0))
+                        .unwrap_or(false);
+                    if !has_frames {
+                        retried_start = true;
+                        let _ = active.client.start_calibration_stream();
+                    }
+                }
+                res
+            };
+
+            match poll_result {
+                Ok(Some(frame)) => {
+                    let snapshot = {
+                        let Ok(mut guard) = acc_lock.lock() else {
+                            break;
+                        };
+                        let Some(acc) = guard.as_mut() else {
+                            break;
+                        };
+                        acc.ingest_raw(&frame.raw_adc).ok()
+                    };
+                    if let Some(snap) = snapshot {
+                        let progressed = snap.calibrated_count != last_calibrated_count;
+                        if progressed || last_emit.elapsed() >= Duration::from_millis(40) {
+                            last_calibrated_count = snap.calibrated_count;
+                            last_emit = Instant::now();
+                            let _ = app.emit("calibration-progress", snap);
+                        }
+                    }
+                }
+                Ok(None) => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(Error::DeviceDisconnected(_) | Error::NotConnected) => {
+                    break;
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "Transient error during calibration polling");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("calibration-stopped", ());
+    });
+
+    let mut guard = state
+        .calibration_handle
+        .lock()
+        .map_err(|_| IpcError::internal("calibration handle lock poisoned"))?;
+    *guard = Some(handle);
+    Ok(())
+}
+
+/// Cancels an active manual calibration session (`0xFE 00`) without writing any bounds.
+#[tauri::command]
+pub async fn cancel_manual_calibration(state: State<'_, AppState>) -> Result<(), IpcError> {
+    state.stop_calibration_thread();
+    if let Ok(mut guard) = state.calibration_accumulator.lock() {
+        *guard = None;
+    }
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        let mut guard = session_lock
+            .lock()
+            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        if let Some(active) = guard.as_mut()
+            && active.client.is_connected()
+        {
+            let _ = active.client.stop_calibration_stream();
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Finishes manual calibration, merges calibrated keys with existing ADC tables, and writes verified bounds.
+#[tauri::command]
+pub async fn finish_manual_calibration(
+    state: State<'_, AppState>,
+    save: bool,
+) -> Result<CalibrationApplyResult, IpcError> {
+    state.stop_calibration_thread();
+    let acc = state
+        .calibration_accumulator
+        .lock()
+        .map_err(|_| IpcError::internal("calibration lock poisoned"))?
+        .take()
+        .ok_or_else(|| {
+            IpcError::from(Error::InvalidParameter(
+                "no active calibration session".to_owned(),
+            ))
+        })?;
+
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active.client.stop_calibration_stream()?;
+            thread::sleep(Duration::from_millis(100));
+            let previous_calibration = active.client.read_calibration_config()?;
+            let merged = acc.merge_into(&previous_calibration)?;
+            let calibration = active.client.write_calibration_bounds(
+                &merged.top_adc,
+                &merged.bottom_adc,
+                save,
+            )?;
+            Ok(CalibrationApplyResult {
+                calibration,
+                previous_calibration,
+                updated_keys: merged.updated_keys,
+                saved_to_flash: save,
+            })
+        })
+    })
+    .await
+}
+
+/// Writes explicit 81-key `top_value` and `bot_value` ADC tables (for one-click calibration undo).
+#[tauri::command]
+pub async fn restore_calibration_bounds(
+    state: State<'_, AppState>,
+    top_adc: Vec<u16>,
+    bottom_adc: Vec<u16>,
+    save: bool,
+) -> Result<CalibrationConfig, IpcError> {
+    state.stop_tester();
+    state.cancel_calibration();
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            active
+                .client
+                .write_calibration_bounds(&top_adc, &bottom_adc, save)
+        })
+    })
+    .await
 }

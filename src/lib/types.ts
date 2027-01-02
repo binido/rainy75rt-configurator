@@ -293,6 +293,33 @@ export interface CalibrationConfig {
   bottomAdc: number[];
 }
 
+export type CalibrationDirection = "risingOnPress" | "fallingOnPress";
+
+export interface CalibrationKeyProgress {
+  keyIndex: number;
+  direction: CalibrationDirection;
+  currentAdc: number;
+  minAdc: number;
+  maxAdc: number;
+  span: number;
+  calibrated: boolean;
+}
+
+export interface CalibrationSessionSnapshot {
+  active: boolean;
+  framesReceived: number;
+  calibratedCount: number;
+  canFinish: boolean;
+  keys: CalibrationKeyProgress[];
+}
+
+export interface CalibrationApplyResult {
+  calibration: CalibrationConfig;
+  previousCalibration: CalibrationConfig;
+  updatedKeys: number[];
+  savedToFlash: boolean;
+}
+
 export interface SwitchPresetInfo {
   rawId: number;
   switchType: SwitchType;

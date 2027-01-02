@@ -29,6 +29,7 @@
       title: "Live Key Tester (~25 Hz), switch bodies & USB stability",
       items: [
         "Continuous 0xFD live travel depth streaming (1001-byte + 979-byte decoder)",
+        "Manual per-key calibration (0xFE 83 Hz stream, verified top/bottom writes, one-click Undo)",
         "Fixed 4-switch body selector, auto-calibration toggle, and 81-key ADC bounds inspector",
         "Graceful HID close settle and telemetry drain eliminating Linux USB disconnects",
       ],

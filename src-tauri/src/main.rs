@@ -50,6 +50,10 @@ fn main() {
             commands::set_auto_calibration,
             commands::start_key_tester,
             commands::stop_key_tester,
+            commands::start_manual_calibration,
+            commands::cancel_manual_calibration,
+            commands::finish_manual_calibration,
+            commands::restore_calibration_bounds,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Rainy 75 RT Configurator");

@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod calibration;
 pub mod client;
 pub mod error;
 pub mod keycodes;
@@ -13,14 +14,16 @@ pub use backup::{
     AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
     BackupRestoreScope, ConfigBackup, ImportOptions, ImportResult, PerformanceBackupRegions,
 };
+pub use calibration::{CalibrationAccumulator, MergedCalibrationBounds};
 pub use client::{ClientConfig, Rainy75RtClient};
 pub use error::{Error, TransportError};
 pub use keycodes::{KeycodeCategory, KeycodeInfo, is_supported_keycode, supported_keycodes};
 pub use model::{
-    AdvancedKeySlot, BindMode, CalibrationConfig, ComboKeyConfig, DetectedDevice, DeviceSnapshot,
-    DeviceSummary, DksAction, DksActionInput, DksKeyConfig, DksTriggerMode, DynamicEffect,
-    DynamicEffectPreset, FirmwareEdition, FirmwareStatusInfo, FirmwareVersion, GamePresetInfo,
-    KeyEntry, KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig,
+    AdvancedKeySlot, BindMode, CalibrationApplyResult, CalibrationConfig, CalibrationDirection,
+    CalibrationKeyProgress, CalibrationSessionSnapshot, ComboKeyConfig, DetectedDevice,
+    DeviceSnapshot, DeviceSummary, DksAction, DksActionInput, DksKeyConfig, DksTriggerMode,
+    DynamicEffect, DynamicEffectPreset, FirmwareEdition, FirmwareStatusInfo, FirmwareVersion,
+    GamePresetInfo, KeyEntry, KeyLayer, KeyMode, KeyRgb, KeymapConfig, LedMode, LightingConfig,
     LightingGlobalUpdate, PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileSlot,
     ProfileState, RgbColor, SocdQuickPair, SwitchPresetInfo, SwitchType, TelemetryFrame,
 };
@@ -29,7 +32,8 @@ pub use protocol::memory::{
     dynamic_effect_presets, fixed_switch_presets, game_presets,
 };
 pub use protocol::{
-    BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
+    BRIGHTNESS_MAX, BRIGHTNESS_WARN_THRESHOLD, CALIBRATION_DIRECTION_MIDPOINT,
+    CALIBRATION_LOCK_DELTA, CALIBRATION_PASS_DELTA, DKS_BOTTOM_MAX_UM, DKS_DELAY_TIME_MAX,
     DKS_SINGLE_TIME_MAX, DKS_SINGLE_TIME_MIN, DKS_TOP_MAX_UM, DKS_TOP_MIN_UM, KEY_COUNT,
     KEYCODE_EMPTY, LATEST_KNOWN_FIRMWARE, LATEST_NETBAR_FIRMWARE_FILE,
     LATEST_STANDARD_FIRMWARE_FILE, LED_COUNT, NORMAL_FORCE_EQUAL_THRESHOLD_UM, NORMAL_MIN_GAP_UM,

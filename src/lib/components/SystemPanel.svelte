@@ -34,6 +34,7 @@
     firmwareStatus: FirmwareStatusInfo | null;
     hasUnsavedChanges: boolean;
     testerRunning: boolean;
+    calibrationRunning: boolean;
     busy: boolean;
     onRefreshInfo: () => void;
     onReloadConfig: () => void;
@@ -54,6 +55,7 @@
     firmwareStatus,
     hasUnsavedChanges,
     testerRunning,
+    calibrationRunning,
     busy,
     onRefreshInfo,
     onReloadConfig,
@@ -74,7 +76,6 @@
   const gatedCommands = $derived([
     m.gated_reset_profile(),
     m.gated_factory_reset(),
-    m.gated_manual_calib(),
     m.gated_dfu(),
   ]);
 
@@ -352,8 +353,8 @@
           <button
             type="button"
             class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-accent disabled:opacity-50"
-            disabled={busy || testerRunning}
-            title={testerRunning
+            disabled={busy || testerRunning || calibrationRunning}
+            title={testerRunning || calibrationRunning
               ? m.reboot_blocked_tester()
               : m.action_reboot()}
             onclick={() => (pendingRebootConfirm = true)}
@@ -376,7 +377,7 @@
               <button
                 type="button"
                 class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                disabled={busy || testerRunning}
+                disabled={busy || testerRunning || calibrationRunning}
                 onclick={() => {
                   pendingRebootConfirm = false;
                   onRebootKeyboard();

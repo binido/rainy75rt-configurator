@@ -212,7 +212,7 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ---
 
-## Phase 6 — Live Diagnostics, Switch Bodies & Calibration (Non-Destructive Scope Complete on Linux)
+## Phase 6 — Live Diagnostics, Switch Bodies & Calibration (Complete on Linux)
 
 **Priority:** P2 | **Dependencies:** Phase 2 (telemetry), Phase 3 (writes)
 
@@ -220,27 +220,30 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 - [x] Implement continuous Key Tester streaming (1 Hz `0x00` heartbeat loop, `0xFD` 1001-byte parser, 979-byte 6-sample averaged fallback, live raw ADC + travel depth µm + travel % per key + selected-key readout) — `F-CONN-04`, `F-DIAG-01`..`F-DIAG-05`
 - [x] Implement fixed switch body selection (4 types: RGB Magneto, Magneto, CiYu Pro, TianWang Gaming) with 162-byte readback verification and recalibration confirmation warning — `F-SW-01`..`F-SW-03`
-- [ ] Verify `0xFE` manual calibration start/stop stream and `top_value`/`bot_value` write+save flow on hardware (**intentionally gated — requires separate explicit user consent per safety policy**) — `F-CAL-01`, `F-CAL-03`, `F-CAL-04`, `F-CAL-06`
+- [x] Verify and implement `0xFE` manual per-key calibration (`BE FE 06 00 01/00 ED`, autonomous ~83.3 Hz 979-byte `0xFD` stream, per-key resting lock, `>7000` ADC span pass threshold, readback-verified `top_value`/`bot_value` writes with optional `0x02` Save and one-click Undo) across core, CLI (`calibrate`), Tauri IPC, and Diagnostics UI — `F-CAL-01`..`F-CAL-04`, `F-CAL-06`, `F-DIAG-04`
 - [x] Implement auto-calibration toggle (`0x80080B89` with readback verify and optional immediate Save) and 81-key ADC calibration bounds inspector — `F-CAL-05`, `F-CAL-08`
 - [x] Document offline calibration workflow (`C` on power-up, `F+N+S` save) in in-app help — `F-CAL-07`
 
-### Technical Risks & Safety Gate
+### Technical Risks & Safety Guardrails
 
-- Incorrect calibration values can make keys unresponsive until recalibrated
-  or reset via offline calibration (`C` on boot). Manual `0xFE` calibration and
-  writes to `top_value`/`bot_value` therefore stay disabled until explicitly
-  approved separately.
+- Firmware `v0.0.43` cancels/suppresses the `0xFE 01` 979-byte stream if a
+  `0x00` heartbeat arrives; Key Tester and manual calibration are strictly
+  mutually exclusive across core, Tauri state, and UI.
+- Only keys exceeding `> 7000` raw ADC span are merged into existing freshly
+  read `top_value`/`bot_value` tables, with automatic pre-write capture for
+  one-click Undo and offline calibration (`C` on boot) as fallback.
 
 ### Hardware Verification
 
-- Opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`, `1.82 s`) verified reversible `key_body` write (`0x80070144`, 162 B), reversible RAM-only `auto_calib_enable` toggle (`0x80080B89`), and continuous multi-frame `0xFD` streaming (`>= 5` consecutive frames) on Linux x86_64.
-- Live `rainy75rt-cli telemetry --frames 5` verified end-to-end streaming.
+- Opt-in hardware suite (`cargo test -p rainy75rt-core --features hardware-tests --test hardware`, `4.29 s`) verified reversible `key_body` write (`0x80070144`, 162 B), reversible RAM-only `auto_calib_enable` toggle (`0x80080B89`), continuous 1001-byte `0xFD` streaming, live `0xFE 01` 979-byte streaming + `0xFE 00` stop, and reversible `+1` ADC `top_value`/`bot_value` RAM write & restore on Linux x86_64.
+- Live `rainy75rt-cli telemetry --frames 5` and `rainy75rt-cli calibrate --duration 2` (168 frames in 2 s, 0 USB disconnects) verified end-to-end streaming.
 
 ### Exit Criteria
 
-- Smooth ~25 Hz live key depth telemetry in desktop UI without starving read/write
-  commands; verified switch-body selection and auto-calibration toggle on Linux.
-  (Manual `0xFE` calibration remains gated pending explicit approval.)
+- Smooth ~25 Hz live key depth telemetry and ~83 Hz manual calibration stream
+  in desktop UI and CLI without starving read/write commands; verified
+  switch-body selection, auto-calibration toggle, and `top_value`/`bot_value`
+  bounds writes on Linux.
 
 ---
 
@@ -257,7 +260,7 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
   - Factory recovery (`0xEF`) — `F-SYS-04`
 - [x] Firmware status & manual update guidance (version check, `0x74` edition check, manual `.uf2` instructions without shipping proprietary binaries; active DFU flashing `0xFC` remains explicitly locked for safety) — `F-DEV-02`, `F-SYS-05`, `F-SYS-06`
 - [x] Full desktop UI redesign: sidebar desktop shell, interactive 81-key ANSI 75% canvas with click-and-drag rectangular multi-key selection, System/Light/Dark theme switcher, URL tab sync, Release Notes & Help/udev drawers, Key Tester Save/Reboot and disconnect unsaved-change guards, full `en`/`ru` localization — `F-APP-01`..`F-APP-05`, `F-DEV-04`, `F-ADV-07`, `F-KEY-14`, `F-HE-14`
-- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every non-destructive Rainy 75 RT feature plus guarded `0xFF` reboot implemented and verified on Linux; only consent-gated destructive/calibration/DFU opcodes `0xEE`, `0xEF`, `0xFE`, `0xFC` remain locked)
+- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every non-destructive Rainy 75 RT feature plus guarded `0xFF` reboot and `0xFE` manual calibration implemented and verified on Linux; only consent-gated destructive/DFU opcodes `0xEE`, `0xEF`, `0xFC` remain locked)
 
 ### Hardware & Visual Verification
 
@@ -266,9 +269,10 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ### Exit Criteria
 
-- All non-destructive applicable Rainy 75 RT features in `feature-matrix.md`
-  marked Implemented and Tested on Linux; destructive/calibration/DFU commands
-  explicitly documented as safety-gated until authorized.
+- All non-destructive applicable Rainy 75 RT features plus guarded `0xFF` reboot
+  and `0xFE` manual calibration in `feature-matrix.md` marked Implemented and
+  Tested on Linux; destructive/DFU commands (`0xEE`, `0xEF`, `0xFC`) explicitly
+  documented as safety-gated until authorized.
 
 ---
 

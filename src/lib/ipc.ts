@@ -4,7 +4,9 @@ import type {
   AdvancedKeyMutationResult,
   AdvancedKeySlot,
   BackupRestoreScope,
+  CalibrationApplyResult,
   CalibrationConfig,
+  CalibrationSessionSnapshot,
   ComboKeyConfig,
   ConfigBackup,
   ConnectionStatus,
@@ -345,4 +347,50 @@ export async function onKeyTesterStopped(
 ): Promise<UnlistenFn> {
   requireDesktop();
   return listen("key-tester-stopped", () => handler());
+}
+
+export async function startManualCalibration(): Promise<void> {
+  requireDesktop();
+  return invoke<void>("start_manual_calibration");
+}
+
+export async function cancelManualCalibration(): Promise<void> {
+  requireDesktop();
+  return invoke<void>("cancel_manual_calibration");
+}
+
+export async function finishManualCalibration(
+  save: boolean,
+): Promise<CalibrationApplyResult> {
+  requireDesktop();
+  return invoke<CalibrationApplyResult>("finish_manual_calibration", { save });
+}
+
+export async function restoreCalibrationBounds(
+  topAdc: number[],
+  bottomAdc: number[],
+  save: boolean,
+): Promise<CalibrationConfig> {
+  requireDesktop();
+  return invoke<CalibrationConfig>("restore_calibration_bounds", {
+    topAdc,
+    bottomAdc,
+    save,
+  });
+}
+
+export async function onCalibrationProgress(
+  handler: (snapshot: CalibrationSessionSnapshot) => void,
+): Promise<UnlistenFn> {
+  requireDesktop();
+  return listen<CalibrationSessionSnapshot>("calibration-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export async function onCalibrationStopped(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  requireDesktop();
+  return listen("calibration-stopped", () => handler());
 }

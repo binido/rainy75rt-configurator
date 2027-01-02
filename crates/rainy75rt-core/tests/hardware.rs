@@ -386,6 +386,63 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
         "expected >= 5 streamed telemetry frames from 0x00 burst, got {streamed}"
     );
 
+    // 11. Manual calibration 0xFE 979-byte stream + reversible +1 ADC RAM-only bounds roundtrip.
+    // Wait briefly so the 0x00 burst finishes before entering 0xFE calibration mode.
+    while client
+        .poll_telemetry_frame(Duration::from_millis(120))
+        .expect("drain before calibration failed")
+        .is_some()
+    {}
+
+    client
+        .start_calibration_stream()
+        .expect("failed to start 0xFE calibration stream");
+    let mut cal_frames = 0usize;
+    for _ in 0..10 {
+        if let Some(frame) = client
+            .poll_telemetry_frame(Duration::from_millis(80))
+            .expect("calibration telemetry poll failed")
+            && frame.averaged
+            && frame.raw_adc.len() == KEY_COUNT
+        {
+            cal_frames += 1;
+            if cal_frames >= 3 {
+                break;
+            }
+        }
+    }
+    client
+        .stop_calibration_stream()
+        .expect("failed to stop 0xFE calibration stream");
+    assert!(
+        cal_frames >= 3,
+        "expected >= 3 live 979-byte 0xFD calibration frames, got {cal_frames}"
+    );
+
+    let orig_top = orig_snapshot.calibration.top_adc.clone();
+    let orig_bot = orig_snapshot.calibration.bottom_adc.clone();
+    let mut mut_top = orig_top.clone();
+    let mut mut_bot = orig_bot.clone();
+    mut_top[0] = mut_top[0].saturating_add(1);
+    mut_bot[0] = mut_bot[0].saturating_add(1);
+
+    let cal_write_probe = (|| -> Result<(), String> {
+        let written = client
+            .write_calibration_bounds(&mut_top, &mut_bot, false)
+            .map_err(|err| format!("calibration bounds write failed: {err}"))?;
+        if written.top_adc[0] != mut_top[0] || written.bottom_adc[0] != mut_bot[0] {
+            return Err("calibration bounds readback mismatch".to_owned());
+        }
+        Ok(())
+    })();
+    let restore_bounds = client.write_calibration_bounds(&orig_top, &orig_bot, false);
+    if let Err(err) = cal_write_probe {
+        panic!("reversible calibration bounds probe failed (restore={restore_bounds:?}): {err}");
+    }
+    let restored_cal = restore_bounds.expect("failed to restore original calibration bounds");
+    assert_eq!(restored_cal.top_adc, orig_top);
+    assert_eq!(restored_cal.bottom_adc, orig_bot);
+
     client.disconnect();
     assert!(!client.is_connected());
 }

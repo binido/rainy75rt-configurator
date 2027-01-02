@@ -32,15 +32,23 @@ pub const OPCODE_SERIAL: u8 = 0x1D;
 pub const OPCODE_FW_STATUS: u8 = 0x74;
 pub const OPCODE_CONFIG_CHANGE: u8 = 0xC0;
 pub const OPCODE_TELEMETRY: u8 = 0xFD;
+pub const OPCODE_CALIBRATION: u8 = 0xFE;
 pub const OPCODE_REBOOT: u8 = 0xFF;
 
 pub const READ_REQUEST_LEN: usize = 11;
 pub const SHORT_ACK_LEN: usize = 5;
 pub const CONFIG_SWITCH_FRAME_LEN: usize = 6;
+pub const CALIBRATION_CMD_LEN: usize = 6;
 pub const SERIAL_FRAME_LEN: usize = 21;
 pub const SERIAL_BYTES_LEN: usize = 16;
 pub const TELEMETRY_979_LEN: usize = 979;
 pub const TELEMETRY_1001_LEN: usize = 1001;
+/// Midpoint ADC threshold separating rising-on-press (`> 32768`) and falling-on-press (`<= 32768`).
+pub const CALIBRATION_DIRECTION_MIDPOINT: u16 = 32_768;
+/// Raw ADC travel delta above which a key's resting endpoint locks against release rebound.
+pub const CALIBRATION_LOCK_DELTA: u16 = 3_000;
+/// Minimum raw ADC span required to accept a key as calibrated (`> 7000`).
+pub const CALIBRATION_PASS_DELTA: u16 = 7_000;
 /// Maximum number of distinct magnetic switch types supported simultaneously.
 pub const MAX_DISTINCT_SWITCH_TYPES: usize = 4;
 /// Largest payload that fits inside one 1024-byte read or write frame (1024 - 13).
