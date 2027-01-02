@@ -18,10 +18,10 @@ All design decisions are grounded in our clean-room research under
    Only commands and memory regions verified against physical hardware (`0x00`
    heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
    regions, `0x1D` MCU serial query, `0x74` firmware edition query, `0xC0`
-   profile switch, `0xFE` manual calibration start/stop, and `0xFF` reboot) are
-   implemented in the active protocol layer. Unverified reset (`0xEE`/`0xEF`)
-   and DFU (`0xFC`) opcodes stay documented in `docs/research/protocol/` until
-   explicitly authorized and hardware-verified.
+   profile switch, `0xFC` DFU entry on Linux, `0xFE` manual calibration
+   start/stop, and `0xFF` reboot) are implemented in the active protocol layer.
+   Unverified destructive reset (`0xEE`/`0xEF`) opcodes stay documented in
+   `docs/research/protocol/` until explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
    The keyboard exposes a single vendor HID interface (`0xFF60:0x61`) that
    supports one in-flight transaction at a time and multiplexes asynchronous
@@ -60,7 +60,8 @@ rainy75rt-configurator/
 │   │       ├── model.rs       # Domain structs (DeviceSnapshot, Performance, AdvancedKeySlot, ...)
 │   │       ├── keycodes.rs    # Clean-room keycode catalog (150 RT codes) & label decoder
 │   │       ├── calibration.rs # Pure per-key Hall-effect calibration accumulator & merger
-│   │       ├── backup.rs      # Lossless schema v2 JSON backup (v1 compatible) & selective restore
+│   │       ├── firmware.rs    # Pure UF2 validator (SHA-256, PID, edition), INFO_UF2 parser, Linux DFU
+│   │       ├── backup.rs      # Lossless schema v2/v3 JSON backup (v1 compatible) & selective restore
 │   │       └── client.rs      # Rainy75RtClient<T> & serialized read/write/save session
 │   └── rainy75rt-cli/         # Standalone CLI (diagnostics, keymap, lighting, performance, SOCD, Combo, DKS, presets, backup/restore)
 ├── src-tauri/                 # Desktop shell, Managed AppState mutex, typed IPC commands
@@ -239,6 +240,11 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 - `reboot --yes [--backup <file>] [--path <hid-path>]` — reboot the keyboard
   MCU via confirmed `0xFF` with explicit confirmation and optional pre-reboot
   backup.
+- `full-backup --out <file>` / `verify-uf2 --file <path>` /
+  `flash-firmware --file <path> --backup <file> --yes` — complete schema v3
+  device backup (`0x8007xxxx` globals + all enabled profiles), offline `.uf2`
+  SHA-256/PID/edition validator, and Linux-only guarded `0xFC` DFU firmware
+  flashing.
 
 ### 5. Tauri Backend (`src-tauri`)
 
@@ -266,7 +272,9 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     `set_profile_name`, `set_profile_enabled`, `set_switch_bodies`,
     `set_auto_calibration`, `start_manual_calibration`,
     `cancel_manual_calibration`, `finish_manual_calibration`,
-    `restore_calibration_bounds`, `save_to_flash`, `reboot_keyboard`,
+    `restore_calibration_bounds`, `get_firmware_flash_support`,
+    `validate_uf2_file`, `export_full_backup_to_disk`, `flash_firmware_uf2`,
+    `save_to_flash`, `reboot_keyboard`,
     `export_config_backup`, `export_config_sections`, `restore_config_backup`,
     `import_config`
 
@@ -317,7 +325,8 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 
 ## Future Write Architecture (Phase 7+)
 
-1. Destructive or high-risk operations (`0xEE` profile reset, `0xEF` factory
-   recovery, `0xFC` DFU) remain explicitly gated behind separate user consent,
-   hardware verification, and double-confirmation dialogs. Active firmware
-   flashing remains out of scope for initial releases.
+1. Destructive reset operations (`0xEE` profile reset, `0xEF` factory recovery)
+   remain explicitly gated behind separate user consent, hardware verification,
+   and double-confirmation dialogs. Active `0xFC` DFU firmware flashing is
+   enabled only on Linux (hardware-verified) and stays disabled on Windows and
+   macOS until verified on physical hardware.

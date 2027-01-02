@@ -31,6 +31,7 @@ pub const OPCODE_READ: u8 = 0x04;
 pub const OPCODE_SERIAL: u8 = 0x1D;
 pub const OPCODE_FW_STATUS: u8 = 0x74;
 pub const OPCODE_CONFIG_CHANGE: u8 = 0xC0;
+pub const OPCODE_ENTER_DFU: u8 = 0xFC;
 pub const OPCODE_TELEMETRY: u8 = 0xFD;
 pub const OPCODE_CALIBRATION: u8 = 0xFE;
 pub const OPCODE_REBOOT: u8 = 0xFF;

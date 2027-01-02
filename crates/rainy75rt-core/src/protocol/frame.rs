@@ -4,9 +4,10 @@ use crate::protocol::crc::crc16_modbus;
 use crate::protocol::{
     CALIBRATION_CMD_LEN, CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT,
     MAX_READ_PAYLOAD, MAX_WRITE_PAYLOAD, OPCODE_CALIBRATION, OPCODE_CONFIG_CHANGE,
-    OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT, OPCODE_REBOOT, OPCODE_SAVE,
-    OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE,
-    SERIAL_BYTES_LEN, SERIAL_FRAME_LEN, SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
+    OPCODE_ENTER_DFU, OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ, OPCODE_READ_ALT,
+    OPCODE_REBOOT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT,
+    READ_REQUEST_LEN, REPORT_SIZE, SERIAL_BYTES_LEN, SERIAL_FRAME_LEN, SHORT_ACK_LEN,
+    TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -99,6 +100,11 @@ pub fn encode_firmware_status_request() -> [u8; REPORT_SIZE] {
 /// Encodes a confirmed keyboard reboot command (`0xFF`) into a 1024-byte report.
 pub fn encode_reboot_request() -> [u8; REPORT_SIZE] {
     encode_short_command(OPCODE_REBOOT)
+}
+
+/// Encodes a confirmed DFU bootloader entry command (`0xFC`) into a 1024-byte report.
+pub fn encode_enter_dfu_request() -> [u8; REPORT_SIZE] {
+    encode_short_command(OPCODE_ENTER_DFU)
 }
 
 /// Encodes a confirmed manual calibration stream start (`true`) or stop (`false`) frame (`0xFE`).

@@ -1,11 +1,14 @@
 <script lang="ts">
   import {
+    AlertTriangle,
     Check,
     Copy,
     Download,
+    HardDriveDownload,
     Lock,
     Power,
     RefreshCw,
+    ShieldCheck,
     Upload,
   } from "@lucide/svelte";
   import { m } from "../../paraglide/messages.js";
@@ -25,13 +28,21 @@
   import type {
     DeviceSnapshot,
     DeviceSummary,
+    FirmwareFlashResult,
+    FirmwareFlashSupport,
     FirmwareStatusInfo,
+    Uf2ValidationReport,
   } from "$lib/types.js";
 
   interface Props {
     summary: DeviceSummary;
     snapshot: DeviceSnapshot;
     firmwareStatus: FirmwareStatusInfo | null;
+    flashSupport: FirmwareFlashSupport | null;
+    uf2FileName: string | null;
+    uf2Report: Uf2ValidationReport | null;
+    flashingFirmware: boolean;
+    lastFlashResult: FirmwareFlashResult | null;
     hasUnsavedChanges: boolean;
     testerRunning: boolean;
     calibrationRunning: boolean;
@@ -40,7 +51,11 @@
     onReloadConfig: () => void;
     onCheckFirmwareStatus: () => void;
     onExportBackup: () => void;
+    onSaveFullBackup: () => void;
     onRebootKeyboard: () => void;
+    onValidateUf2: (filename: string, bytes: number[]) => void;
+    onClearUf2: () => void;
+    onFlashFirmware: (allowUnknownHash: boolean) => void;
     onRestoreFile: (event: {
       currentTarget: {
         files: ArrayLike<{ text: () => Promise<string> }> | null;
@@ -53,6 +68,11 @@
     summary,
     snapshot,
     firmwareStatus,
+    flashSupport,
+    uf2FileName,
+    uf2Report,
+    flashingFirmware,
+    lastFlashResult,
     hasUnsavedChanges,
     testerRunning,
     calibrationRunning,
@@ -61,13 +81,19 @@
     onReloadConfig,
     onCheckFirmwareStatus,
     onExportBackup,
+    onSaveFullBackup,
     onRebootKeyboard,
+    onValidateUf2,
+    onClearUf2,
+    onFlashFirmware,
     onRestoreFile,
   }: Props = $props();
 
   let copiedSerial = $state(false);
   let showAllKeys = $state(false);
   let pendingRebootConfirm = $state(false);
+  let riskAcknowledged = $state(false);
+  let allowUnknownHash = $state(false);
 
   const modeCounts = $derived(countKeyModes(snapshot.performance.modes));
   const switchSummary = $derived(countSwitches(snapshot.switches));
@@ -76,8 +102,30 @@
   const gatedCommands = $derived([
     m.gated_reset_profile(),
     m.gated_factory_reset(),
-    m.gated_dfu(),
   ]);
+
+  async function handleUf2Input(event: {
+    currentTarget: {
+      files: ArrayLike<{
+        name: string;
+        arrayBuffer: () => Promise<ArrayBuffer>;
+      }> | null;
+      value: string;
+    };
+  }) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    riskAcknowledged = false;
+    allowUnknownHash = false;
+    const buffer = await file.arrayBuffer();
+    const bytes = Array.from(new globalThis.Uint8Array(buffer));
+    onValidateUf2(file.name, bytes);
+  }
+
+  function formatHex32(value: number): string {
+    return `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
+  }
 
   async function copyHardwareSerial() {
     if (!summary.hardwareSerial) return;
@@ -215,7 +263,9 @@
             {#if firmwareStatus}
               {firmwareStatus.edition === "netBar"
                 ? m.fw_edition_netbar()
-                : m.fw_edition_standard()}
+                : firmwareStatus.edition === "unknown"
+                  ? m.fw_edition_unknown()
+                  : m.fw_edition_standard()}
             {:else}
               <span class="font-normal text-muted-foreground">
                 {m.fw_edition_unchecked()}
@@ -231,9 +281,177 @@
         </div>
       </dl>
 
-      <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
-        {m.fw_manual_guide()}
-      </p>
+      <div
+        role="alert"
+        class="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+      >
+        <div class="flex items-center gap-1.5 font-semibold">
+          <AlertTriangle class="size-3.5 shrink-0" />
+          <span>{m.fw_warning_title()}</span>
+        </div>
+        <p class="mt-1 leading-relaxed">{m.fw_warning_body()}</p>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <label
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 font-medium hover:bg-accent"
+        >
+          <Upload class="size-3.5" />
+          <span>{m.fw_choose_uf2()}</span>
+          <input
+            type="file"
+            accept=".uf2"
+            disabled={busy || flashingFirmware}
+            onchange={handleUf2Input}
+            class="hidden"
+          />
+        </label>
+        {#if uf2FileName}
+          <span class="font-mono text-muted-foreground">{uf2FileName}</span>
+          <button
+            type="button"
+            class="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-50"
+            disabled={busy || flashingFirmware}
+            onclick={() => {
+              riskAcknowledged = false;
+              allowUnknownHash = false;
+              onClearUf2();
+            }}
+          >
+            {m.fw_clear_uf2()}
+          </button>
+        {/if}
+      </div>
+
+      {#if uf2Report}
+        <div
+          class="mt-3 space-y-2 rounded-md border border-border bg-background p-3 text-xs"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            {#if uf2Report.uf2.knownOfficial}
+              <span
+                class="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <ShieldCheck class="size-3.5" />
+                {m.fw_uf2_verified()} ({uf2Report.uf2.knownLabel})
+              </span>
+            {:else}
+              <span
+                class="inline-flex items-center gap-1 font-medium text-destructive"
+              >
+                <AlertTriangle class="size-3.5" />
+                {m.fw_uf2_unverified()}
+              </span>
+            {/if}
+            <span class="font-mono text-[11px] text-muted-foreground">
+              {uf2Report.uf2.fileSize} B ({uf2Report.uf2.blockCount}
+              {m.fw_uf2_blocks().toLowerCase()})
+            </span>
+          </div>
+
+          <dl
+            class="grid grid-cols-1 gap-1 font-mono text-[11px] sm:grid-cols-2"
+          >
+            <div>
+              <span class="text-muted-foreground">
+                {m.fw_uf2_flash_range()}:
+              </span>
+              {formatHex32(uf2Report.uf2.startAddress)}..{formatHex32(
+                uf2Report.uf2.endAddress,
+              )}
+            </div>
+            <div>
+              <span class="text-muted-foreground">{m.label_fw_edition()}:</span>
+              {uf2Report.uf2.edition === "netBar"
+                ? m.fw_edition_netbar()
+                : m.fw_edition_standard()}
+            </div>
+            <div class="truncate sm:col-span-2" title={uf2Report.uf2.sha256}>
+              <span class="text-muted-foreground">SHA-256:</span>
+              {uf2Report.uf2.sha256}
+            </div>
+          </dl>
+
+          {#if uf2Report.compatible}
+            <p class="text-emerald-700 dark:text-emerald-300">
+              {m.fw_uf2_compatible()}
+            </p>
+          {:else if uf2Report.compatibilityError}
+            <p class="font-medium text-destructive">
+              {uf2Report.compatibilityError}
+            </p>
+          {/if}
+
+          {#if flashSupport && !flashSupport.activeFlashSupported}
+            <p class="border-t border-border pt-2 text-muted-foreground">
+              {flashSupport.reason}
+            </p>
+          {:else if uf2Report.compatible}
+            <div class="space-y-2 border-t border-border pt-2">
+              {#if !uf2Report.uf2.knownOfficial}
+                <label class="flex items-start gap-2 text-destructive">
+                  <input
+                    type="checkbox"
+                    bind:checked={allowUnknownHash}
+                    disabled={busy || flashingFirmware}
+                    class="mt-0.5"
+                  />
+                  <span>{m.fw_allow_unknown_hash()}</span>
+                </label>
+              {/if}
+
+              <label class="flex items-start gap-2 text-foreground">
+                <input
+                  type="checkbox"
+                  bind:checked={riskAcknowledged}
+                  disabled={busy || flashingFirmware}
+                  class="mt-0.5"
+                />
+                <span>{m.fw_confirm_risk()}</span>
+              </label>
+
+              <button
+                type="button"
+                class="text-destructive-foreground inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 font-medium hover:opacity-90 disabled:opacity-50"
+                disabled={busy ||
+                  flashingFirmware ||
+                  testerRunning ||
+                  calibrationRunning ||
+                  !riskAcknowledged ||
+                  (!uf2Report.uf2.knownOfficial && !allowUnknownHash)}
+                onclick={() => onFlashFirmware(allowUnknownHash)}
+              >
+                <HardDriveDownload class="size-3.5" />
+                {m.fw_action_flash()}
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if flashingFirmware}
+        <p class="mt-3 text-xs font-medium text-amber-800 dark:text-amber-300">
+          {m.fw_flashing_status()}
+        </p>
+      {/if}
+
+      {#if lastFlashResult}
+        <div
+          class="mt-3 space-y-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs text-emerald-800 dark:text-emerald-200"
+        >
+          <div class="font-medium">
+            {m.fw_flash_success()}
+            ({lastFlashResult.previousFirmware.display} ->
+            {lastFlashResult.currentFirmware.display})
+          </div>
+          <div
+            class="truncate font-mono text-[11px]"
+            title={lastFlashResult.backupPath}
+          >
+            {m.fw_flash_backup_saved()}: {lastFlashResult.backupPath}
+          </div>
+        </div>
+      {/if}
     </section>
   </div>
 
@@ -259,6 +477,15 @@
           >
             <Download class="size-3.5" />
             {m.action_export_backup()}
+          </button>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+            disabled={busy}
+            onclick={onSaveFullBackup}
+          >
+            <HardDriveDownload class="size-3.5" />
+            {m.fw_action_full_backup()}
           </button>
           <label
             class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"

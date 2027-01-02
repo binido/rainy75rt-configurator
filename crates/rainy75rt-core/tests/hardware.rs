@@ -398,7 +398,8 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
         .start_calibration_stream()
         .expect("failed to start 0xFE calibration stream");
     let mut cal_frames = 0usize;
-    for _ in 0..10 {
+    let mut retried_start = false;
+    for attempt in 0..16 {
         if let Some(frame) = client
             .poll_telemetry_frame(Duration::from_millis(80))
             .expect("calibration telemetry poll failed")
@@ -409,6 +410,12 @@ fn physical_device_detect_read_and_reversible_ram_roundtrip() {
             if cal_frames >= 3 {
                 break;
             }
+        } else if cal_frames == 0 && !retried_start && attempt >= 3 {
+            // Firmware occasionally drops the first 0xFE 01 immediately after a 0x00 burst drains.
+            retried_start = true;
+            client
+                .start_calibration_stream()
+                .expect("failed to retry 0xFE calibration stream");
         }
     }
     client

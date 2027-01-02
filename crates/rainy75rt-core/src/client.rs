@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use crate::backup::{
     AdvancedBackupRegions, AdvancedSlotBackup, BACKUP_SCHEMA_VERSION, BackupRegions,
-    BackupRestoreScope, ConfigBackup, ImportOptions, ImportResult, PerformanceBackupRegions,
+    BackupRestoreScope, ConfigBackup, FULL_BACKUP_SCHEMA_VERSION, FullDeviceBackup,
+    FullGlobalBackup, ImportOptions, ImportResult, PerformanceBackupRegions, ProfileBackupEntry,
 };
 use crate::error::{Error, TransportError};
 use crate::keycodes::is_supported_keycode;
@@ -14,9 +15,10 @@ use crate::model::{
     PerformanceConfig, PerformanceUpdate, ProfileState, SocdQuickPair, SwitchType, TelemetryFrame,
 };
 use crate::protocol::frame::{
-    InboundFrame, decode_input_report, encode_calibration_request, encode_firmware_status_request,
-    encode_heartbeat_request, encode_profile_switch_request, encode_read_request,
-    encode_reboot_request, encode_save_request, encode_serial_request, encode_write_request,
+    InboundFrame, decode_input_report, encode_calibration_request, encode_enter_dfu_request,
+    encode_firmware_status_request, encode_heartbeat_request, encode_profile_switch_request,
+    encode_read_request, encode_reboot_request, encode_save_request, encode_serial_request,
+    encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -411,6 +413,24 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         Ok(())
     }
 
+    /// Switches the keyboard into TinyUF2 USB mass-storage DFU mode (`0xFC`) and closes the handle.
+    pub fn enter_dfu_mode(&mut self) -> Result<(), Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+        if self.calibration_active {
+            return Err(Error::InvalidParameter(
+                "stop manual calibration before entering DFU mode".to_owned(),
+            ));
+        }
+
+        // Confirmed on v0.0.43: 0xFC emits no HID ack and re-enumerates as 34B7:1001 (RainyDLD).
+        let request = encode_enter_dfu_request();
+        self.write_report_tracked(&request)?;
+        self.close_immediately();
+        Ok(())
+    }
+
     /// Reads firmware version from `0x800701E8`.
     pub fn read_firmware_version(&mut self) -> Result<FirmwareVersion, Error> {
         let payload = self.read_region(REGION_FIRMWARE_VERSION)?;
@@ -608,7 +628,7 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         self.write_report_tracked(&request)?;
 
         // Standard retail firmware emits no reply to 0x74 within 200 ms while NetBar firmware replies.
-        let mut is_netbar = false;
+        let mut edition = FirmwareEdition::Standard;
         let deadline = Instant::now() + self.config.read_timeout;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             if remaining.is_zero() {
@@ -621,26 +641,23 @@ impl<T: HidTransport> Rainy75RtClient<T> {
                     }
                     Ok(InboundFrame::FirmwareStatusAck) => {
                         self.last_io_at = Some(Instant::now());
-                        is_netbar = true;
+                        edition = FirmwareEdition::NetBar;
                         break;
                     }
-                    Ok(_) | Err(_) => break,
+                    Ok(_) | Err(_) => {
+                        edition = FirmwareEdition::Unknown;
+                        break;
+                    }
                 },
                 Ok(None) => break,
                 Err(err) => return Err(self.handle_transport_error(err)),
             }
         }
 
-        let (edition, recommended_file) = if is_netbar {
-            (
-                FirmwareEdition::NetBar,
-                LATEST_NETBAR_FIRMWARE_FILE.to_owned(),
-            )
-        } else {
-            (
-                FirmwareEdition::Standard,
-                LATEST_STANDARD_FIRMWARE_FILE.to_owned(),
-            )
+        let recommended_file = match edition {
+            FirmwareEdition::NetBar => LATEST_NETBAR_FIRMWARE_FILE.to_owned(),
+            FirmwareEdition::Standard => LATEST_STANDARD_FIRMWARE_FILE.to_owned(),
+            FirmwareEdition::Unknown => "unknown".to_owned(),
         };
 
         Ok(FirmwareStatusInfo {
@@ -1226,6 +1243,130 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         };
         backup.validate()?;
         Ok(backup)
+    }
+
+    /// Captures a complete schema v3 backup covering `0x8007xxxx` globals and all enabled profiles.
+    pub fn export_full_device_backup(&mut self) -> Result<FullDeviceBackup, Error> {
+        let firmware = self.read_firmware_version()?;
+        let hardware_serial = match self.read_hardware_serial() {
+            Ok(serial) => Some(serial),
+            Err(
+                err @ (Error::DeviceDisconnected(_)
+                | Error::NotConnected
+                | Error::PermissionDenied(_)),
+            ) => return Err(err),
+            Err(_) => None,
+        };
+
+        let current_config = self.read_region(REGION_CURRENT_CONFIG)?;
+        let key_config_name = self.read_region(REGION_KEY_CONFIG_NAME)?;
+        let key_body = self.read_region(REGION_KEY_BODY)?;
+        let top_value = self.read_region(REGION_TOP_VALUE)?;
+        let bot_value = self.read_region(REGION_BOT_VALUE)?;
+        let profile_state = decode_profile_state(&current_config, &key_config_name)?;
+        let orig_active = profile_state.active_index;
+
+        let mut profile_entries = Vec::new();
+        let active_backup = self.export_backup()?;
+        let active_auto = self.read_region(REGION_AUTO_CALIB_ENABLE)?[0];
+        profile_entries.push(ProfileBackupEntry {
+            profile_index: orig_active,
+            profile_name: active_backup.active_profile_name,
+            auto_calib_enable: active_auto,
+            regions: active_backup.regions,
+        });
+
+        let other_enabled: Vec<u8> = profile_state
+            .profiles
+            .iter()
+            .filter(|slot| slot.enabled && slot.index != orig_active)
+            .map(|slot| slot.index)
+            .collect();
+
+        let mut switched = false;
+        let loop_res: Result<(), Error> = (|| {
+            for target_idx in other_enabled {
+                self.switch_profile_raw(target_idx)?;
+                switched = true;
+                let profile_backup = self.export_backup()?;
+                let auto = self.read_region(REGION_AUTO_CALIB_ENABLE)?[0];
+                profile_entries.push(ProfileBackupEntry {
+                    profile_index: target_idx,
+                    profile_name: profile_backup.active_profile_name,
+                    auto_calib_enable: auto,
+                    regions: profile_backup.regions,
+                });
+            }
+            Ok(())
+        })();
+
+        if switched && self.connected {
+            let restore_res = self.switch_profile_raw(orig_active);
+            if loop_res.is_ok() {
+                restore_res?;
+            }
+        }
+        loop_res?;
+
+        profile_entries.sort_by_key(|entry| entry.profile_index);
+        let full = FullDeviceBackup {
+            schema_version: FULL_BACKUP_SCHEMA_VERSION,
+            vendor_id: VENDOR_ID,
+            product_id: PRODUCT_ID,
+            firmware_packed: firmware.packed,
+            firmware_display: firmware.display,
+            hardware_serial,
+            active_profile_index: orig_active,
+            global_regions: FullGlobalBackup {
+                current_config,
+                key_config_name,
+                key_body,
+                top_value,
+                bot_value,
+            },
+            profiles: profile_entries,
+        };
+        full.validate()?;
+        Ok(full)
+    }
+
+    fn switch_profile_raw(&mut self, profile_index: u8) -> Result<(), Error> {
+        let request = encode_profile_switch_request(profile_index)?;
+        self.write_report_tracked(&request)?;
+
+        let deadline = Instant::now() + self.config.profile_switch_timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Timeout {
+                    attempts: 1,
+                    timeout_ms: self.config.profile_switch_timeout.as_millis() as u64,
+                });
+            }
+            let raw_report = match self.transport.read_report_timeout(remaining) {
+                Ok(Some(buf)) => buf,
+                Ok(None) => {
+                    return Err(Error::Timeout {
+                        attempts: 1,
+                        timeout_ms: self.config.profile_switch_timeout.as_millis() as u64,
+                    });
+                }
+                Err(err) => return Err(self.handle_transport_error(err)),
+            };
+            match decode_input_report(&raw_report) {
+                Ok(InboundFrame::ConfigChanged {
+                    profile_index: resp_idx,
+                }) if resp_idx == profile_index => return Ok(()),
+                Ok(InboundFrame::Telemetry(_)) => continue,
+                Ok(other) => {
+                    return Err(Error::UnexpectedResponse(format!(
+                        "unexpected frame while switching to profile #{}: {other:?}",
+                        profile_index + 1
+                    )));
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     /// Restores selected regions from a validated `ConfigBackup` with readback verification.

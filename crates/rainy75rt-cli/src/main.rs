@@ -7,11 +7,12 @@ use clap::{Arg, ArgAction, Command, value_parser};
 use rainy75rt_core::{
     BRIGHTNESS_WARN_THRESHOLD, BackupRestoreScope, CalibrationAccumulator, ComboKeyConfig,
     ConfigBackup, DeviceSnapshot, DksActionInput, DksKeyConfig, DksTriggerMode, Error,
-    FirmwareEdition, ImportOptions, KEY_COUNT, KEYCODE_EMPTY, KeyLayer, KeyMode,
-    LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM, Rainy75RtClient,
-    SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID, compute_travel_percent,
-    dynamic_effect_presets, enumerate_devices, fixed_switch_presets, game_presets,
-    supported_keycodes,
+    FirmwareEdition, FirmwareFlashResult, ImportOptions, KEY_COUNT, KEYCODE_EMPTY, KeyLayer,
+    KeyMode, LightingGlobalUpdate, PRODUCT_ID, PerformanceUpdate, RT_SENSITIVITY_WARN_UM,
+    Rainy75RtClient, SocdQuickPair, SwitchType, USAGE_ID, USAGE_PAGE, VENDOR_ID,
+    compute_travel_percent, dynamic_effect_presets, enumerate_devices, firmware_flash_support,
+    fixed_switch_presets, game_presets, supported_keycodes, validate_uf2_image,
+    verify_uf2_compatible_with_device, wait_and_flash_linux_dfu,
 };
 use serde::Serialize;
 
@@ -722,7 +723,7 @@ fn build_cli() -> Command {
         .subcommand(
             Command::new("calibrate")
                 .about("Stream manual 0xFE calibration and optionally write verified ADC bounds")
-                .arg(path_arg)
+                .arg(path_arg.clone())
                 .arg(
                     Arg::new("duration")
                         .long("duration")
@@ -744,6 +745,63 @@ fn build_cli() -> Command {
                 )
                 .arg(backup_arg)
                 .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("full-backup")
+                .about("Export a complete schema v3 backup (0x8007xxxx globals + all enabled profiles)")
+                .arg(path_arg.clone())
+                .arg(
+                    Arg::new("out")
+                        .long("out")
+                        .value_name("FILE")
+                        .required(true)
+                        .help("Destination JSON file path"),
+                )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("verify-uf2")
+                .about("Strictly validate a local Rainy 75 RT .uf2 firmware file offline")
+                .arg(
+                    Arg::new("file")
+                        .long("file")
+                        .value_name("UF2_FILE")
+                        .required(true)
+                        .help("Path to a local .uf2 firmware file downloaded from WOBKEY"),
+                )
+                .arg(json_arg.clone()),
+        )
+        .subcommand(
+            Command::new("flash-firmware")
+                .about("Linux-only guarded DFU firmware flash (0xFC + RainyDLD UF2 write)")
+                .arg(path_arg)
+                .arg(
+                    Arg::new("file")
+                        .long("file")
+                        .value_name("UF2_FILE")
+                        .required(true)
+                        .help("Local official .uf2 firmware file for Rainy 75 RT (36B0:352F)"),
+                )
+                .arg(
+                    Arg::new("backup")
+                        .long("backup")
+                        .value_name("FILE")
+                        .required(true)
+                        .help("Destination JSON path for mandatory full schema v3 pre-flash backup"),
+                )
+                .arg(
+                    Arg::new("yes")
+                        .long("yes")
+                        .action(ArgAction::SetTrue)
+                        .help("Confirm irreversible firmware update and do not unplug USB during flashing"),
+                )
+                .arg(
+                    Arg::new("allow-unknown-hash")
+                        .long("allow-unknown-hash")
+                        .action(ArgAction::SetTrue)
+                        .help("Allow flashing a .uf2 whose SHA-256 is not in the verified official list"),
+                )
+                .arg(json_arg),
         )
 }
 
@@ -1006,6 +1064,23 @@ fn main() -> ExitCode {
             sub.get_flag("apply"),
             !sub.get_flag("no-save"),
             sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("json"),
+        ),
+        Some(("full-backup", sub)) => cmd_full_backup(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("out").expect("required"),
+            sub.get_flag("json"),
+        ),
+        Some(("verify-uf2", sub)) => cmd_verify_uf2(
+            sub.get_one::<String>("file").expect("required"),
+            sub.get_flag("json"),
+        ),
+        Some(("flash-firmware", sub)) => cmd_flash_firmware(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("file").expect("required"),
+            sub.get_one::<String>("backup").expect("required"),
+            sub.get_flag("yes"),
+            sub.get_flag("allow-unknown-hash"),
             sub.get_flag("json"),
         ),
         _ => unreachable!("subcommand_required is set"),
@@ -2206,6 +2281,7 @@ fn cmd_fw_status(path: Option<&str>, as_json: bool) -> Result<(), Error> {
     let edition = match status.edition {
         FirmwareEdition::Standard => "Standard",
         FirmwareEdition::NetBar => "NetBar",
+        FirmwareEdition::Unknown => "Unknown",
     };
     println!(
         "Firmware:         {} (packed {})",
@@ -2641,4 +2717,156 @@ fn error_hint(err: &Error) -> Option<&'static str> {
 fn print_json<T: Serialize>(value: &T) {
     let text = serde_json::to_string_pretty(value).expect("JSON serialization failed");
     println!("{text}");
+}
+
+fn cmd_full_backup(path: Option<&str>, out_path: &str, as_json: bool) -> Result<(), Error> {
+    let (_device, mut client) = Rainy75RtClient::connect(path)?;
+    let full = client.export_full_device_backup()?;
+    client.disconnect();
+
+    let text = serde_json::to_string_pretty(&full)
+        .map_err(|err| Error::InvalidParameter(format!("failed serializing full backup: {err}")))?;
+    fs::write(out_path, &text)
+        .map_err(|err| Error::Transport(format!("failed writing '{out_path}': {err}")))?;
+
+    if as_json {
+        print_json(&full);
+        return Ok(());
+    }
+
+    println!(
+        "Full schema v{} backup written to {out_path} (firmware {}, {} enabled profile(s), 81 calibration bounds + switches).",
+        full.schema_version,
+        full.firmware_display,
+        full.profiles.len()
+    );
+    Ok(())
+}
+
+fn cmd_verify_uf2(file_path: &str, as_json: bool) -> Result<(), Error> {
+    let bytes = fs::read(file_path)
+        .map_err(|err| Error::Transport(format!("failed reading '{file_path}': {err}")))?;
+    let info = validate_uf2_image(&bytes)?;
+    if as_json {
+        print_json(&info);
+        return Ok(());
+    }
+
+    let edition = match info.edition {
+        FirmwareEdition::Standard => "Standard",
+        FirmwareEdition::NetBar => "NetBar",
+        FirmwareEdition::Unknown => "Unknown",
+    };
+    println!("UF2 file:        {file_path}");
+    println!(
+        "Size / blocks:   {} bytes ({} blocks)",
+        info.file_size, info.block_count
+    );
+    println!(
+        "Flash range:     0x{:08X}..0x{:08X} (family 0x{:08X})",
+        info.start_address, info.end_address, info.family_id
+    );
+    println!("Edition / USB:   {edition} ({:?})", info.product_string);
+    println!("SHA-256:         {}", info.sha256);
+    println!(
+        "Official hash:   {}",
+        info.known_label
+            .as_deref()
+            .unwrap_or("UNVERIFIED (not in known official SHA-256 list)")
+    );
+    Ok(())
+}
+
+fn cmd_flash_firmware(
+    hid_path: Option<&str>,
+    file_path: &str,
+    backup_out: &str,
+    confirmed: bool,
+    allow_unknown_hash: bool,
+    as_json: bool,
+) -> Result<(), Error> {
+    let support = firmware_flash_support();
+    if !support.active_flash_supported {
+        return Err(Error::InvalidParameter(support.reason.unwrap_or_else(
+            || "active DFU flashing is not supported on this platform".to_owned(),
+        )));
+    }
+    if !confirmed {
+        return Err(Error::InvalidParameter(
+            "refusing to flash firmware without --yes confirmation (firmware updates are irreversible; do not unplug USB during flashing)"
+                .to_owned(),
+        ));
+    }
+
+    let bytes = fs::read(file_path)
+        .map_err(|err| Error::Transport(format!("failed reading '{file_path}': {err}")))?;
+    let uf2 = validate_uf2_image(&bytes)?;
+
+    let (device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    let status = client.read_firmware_status()?;
+    verify_uf2_compatible_with_device(
+        &uf2,
+        status.edition,
+        device.product.as_deref(),
+        allow_unknown_hash,
+    )?;
+
+    let full_backup = client.export_full_device_backup()?;
+    let backup_json = serde_json::to_string_pretty(&full_backup).map_err(|err| {
+        Error::InvalidParameter(format!("failed serializing pre-flash backup: {err}"))
+    })?;
+    fs::write(backup_out, &backup_json)
+        .map_err(|err| Error::Transport(format!("failed writing '{backup_out}': {err}")))?;
+    if fs::metadata(backup_out)
+        .map(|meta| meta.len() == 0)
+        .unwrap_or(true)
+    {
+        return Err(Error::Transport(format!(
+            "pre-flash backup verification failed for '{backup_out}'"
+        )));
+    }
+
+    if !as_json {
+        eprintln!(
+            "Pre-flash full backup saved to {backup_out}. Entering DFU mode (0xFC) - DO NOT unplug USB..."
+        );
+    }
+
+    client.enter_dfu_mode()?;
+    let filename = std::path::Path::new(file_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("firmware.uf2");
+    let bootloader = wait_and_flash_linux_dfu(&bytes, filename, Duration::from_secs(15))?;
+
+    let (_re_dev, mut re_client) = Rainy75RtClient::connect(None)?;
+    let current_firmware = re_client.read_firmware_version()?;
+    re_client.disconnect();
+
+    let result = FirmwareFlashResult {
+        previous_firmware: status.current,
+        current_firmware,
+        uf2,
+        bootloader,
+        backup_path: backup_out.to_owned(),
+    };
+
+    if as_json {
+        print_json(&result);
+        return Ok(());
+    }
+
+    println!(
+        "Firmware update complete: {} -> {} (bootloader {}, volume {:?}, pre-flash backup: {}).",
+        result.previous_firmware.display,
+        result.current_firmware.display,
+        result.bootloader.bootloader,
+        result
+            .bootloader
+            .volume_label
+            .as_deref()
+            .unwrap_or("RainyDLD"),
+        result.backup_path
+    );
+    Ok(())
 }

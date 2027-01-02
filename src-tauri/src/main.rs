@@ -54,6 +54,10 @@ fn main() {
             commands::cancel_manual_calibration,
             commands::finish_manual_calibration,
             commands::restore_calibration_bounds,
+            commands::get_firmware_flash_support,
+            commands::validate_uf2_file,
+            commands::export_full_backup_to_disk,
+            commands::flash_firmware_uf2,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Rainy 75 RT Configurator");

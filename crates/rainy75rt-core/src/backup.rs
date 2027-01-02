@@ -7,6 +7,8 @@ use crate::protocol::{KEY_COUNT, LED_COUNT, PRODUCT_ID, VENDOR_ID};
 
 /// Current schema version for open Rainy 75 RT JSON backups and exports.
 pub const BACKUP_SCHEMA_VERSION: u32 = 2;
+/// Schema version for complete pre-flash device backups including `0x8007xxxx` and all enabled profiles.
+pub const FULL_BACKUP_SCHEMA_VERSION: u32 = 3;
 
 /// Selective sections included in an export or restored from a `ConfigBackup`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,4 +230,82 @@ fn check_len(name: &str, bytes: &[u8], expected: usize) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// Device-global `0x8007xxxx` regions captured before firmware flashing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullGlobalBackup {
+    pub current_config: Vec<u8>,
+    pub key_config_name: Vec<u8>,
+    pub key_body: Vec<u8>,
+    pub top_value: Vec<u8>,
+    pub bot_value: Vec<u8>,
+}
+
+/// One enabled onboard profile's complete `0x8008xxxx` backup entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileBackupEntry {
+    pub profile_index: u8,
+    pub profile_name: String,
+    pub auto_calib_enable: u8,
+    pub regions: BackupRegions,
+}
+
+/// Complete schema v3 device backup capturing global calibration/switches and all enabled profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullDeviceBackup {
+    pub schema_version: u32,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub firmware_packed: u32,
+    pub firmware_display: String,
+    pub hardware_serial: Option<String>,
+    pub active_profile_index: u8,
+    pub global_regions: FullGlobalBackup,
+    pub profiles: Vec<ProfileBackupEntry>,
+}
+
+impl FullDeviceBackup {
+    /// Validates schema v3 structure, USB identity, global `0x8007xxxx` lengths, and profile entries.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.schema_version != FULL_BACKUP_SCHEMA_VERSION {
+            return Err(Error::InvalidParameter(format!(
+                "unsupported full backup schema version {}, expected {FULL_BACKUP_SCHEMA_VERSION}",
+                self.schema_version
+            )));
+        }
+        if self.vendor_id != VENDOR_ID || self.product_id != PRODUCT_ID {
+            return Err(Error::InvalidParameter(format!(
+                "full backup targets {:04X}:{:04X}, expected {:04X}:{:04X}",
+                self.vendor_id, self.product_id, VENDOR_ID, PRODUCT_ID
+            )));
+        }
+        check_len("currentConfig", &self.global_regions.current_config, 12)?;
+        check_len("key_configName", &self.global_regions.key_config_name, 256)?;
+        check_len("key_body", &self.global_regions.key_body, KEY_COUNT * 2)?;
+        check_len("top_value", &self.global_regions.top_value, KEY_COUNT * 2)?;
+        check_len("bot_value", &self.global_regions.bot_value, KEY_COUNT * 2)?;
+        if self.profiles.is_empty() {
+            return Err(Error::InvalidParameter(
+                "full device backup contains no profile entries".to_owned(),
+            ));
+        }
+        for entry in &self.profiles {
+            let synthetic = ConfigBackup {
+                schema_version: BACKUP_SCHEMA_VERSION,
+                vendor_id: self.vendor_id,
+                product_id: self.product_id,
+                firmware_packed: self.firmware_packed,
+                firmware_display: self.firmware_display.clone(),
+                active_profile_index: entry.profile_index,
+                active_profile_name: entry.profile_name.clone(),
+                regions: entry.regions.clone(),
+            };
+            synthetic.validate()?;
+        }
+        Ok(())
+    }
 }

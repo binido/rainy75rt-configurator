@@ -19,6 +19,7 @@
       title: "Desktop workspace redesign, drag selection & system queries",
       items: [
         "Hardware MCU serial (0x1D), firmware edition (0x74), and guarded keyboard reboot (0xFF)",
+        "Guarded Linux DFU firmware update (0xFC + RainyDLD), local .uf2 SHA-256 validator, and full schema v3 pre-flash backups",
         "Sidebar desktop layout with System/Light/Dark theme switcher and URL tab sync",
         "Click-and-drag rectangular selection on the 81-key ANSI 75% keyboard canvas",
         "Save-to-Flash Key Tester guard, Release Notes drawer, and Help / udev setup guide",

@@ -504,3 +504,39 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
    - Release binary `target/release/rainy75rt-cli diagnose --telemetry`: `[PASS]` on `enumerate`, `connect`, `read_snapshot` (24 regions, `v0.0.43`, active profile `Windows`), `telemetry` (`0xFD` 81 keys), and `disconnect`, with **0 USB disconnects** in kernel logs (`journalctl -k`).
 4. **Pending physical verification (not claimed)**:
    - Windows x86_64 and macOS ARM64/x86_64 builds are validated via GitHub Actions CI only; physical hardware testing on Windows and macOS remains pending. Secondary PIDs (`0x3530`, `0x3531`) remain untested and unsupported.
+
+## Confirmed `0xFC` DFU firmware update (`v0.0.43 -> v0.0.47`) verification (2027-01-02, user-consented)
+
+1. **Full pre-flash backup**:
+   - Captured full snapshots and schema v2 backups for both enabled profiles
+     (`Mac` #1 and `Windows` #2), plus all 81 `top_value`/`bot_value` ADC
+     calibration bounds, 81 switch bodies, profile names/flags, and
+     `auto_calib_enable` (`scratch/pre-fw47-*.json`).
+2. **Dry-run `0xFC` DFU inspection (read-only)**:
+   - Sent `BE FC 05 00 ED` (1025-byte Report-ID-0 write) to `/dev/hidraw4`:
+     no HID ack emitted; USB disconnected at ~1.5 s and re-enumerated as
+     `34B7:1001` (`Manufacturer: Wob`, `Product: FIBO_75`,
+     `SerialNumber: 48504D6963726F2053656D6920534800` = `"HPMicro Semi SH\0"`).
+   - Block device `/dev/sdc`: 32.1 MiB removable USB `vfat`, volume label
+     **`RainyDLD`** (not `DLD`), `MODEL=UF2 Bootloader`, mounted read-only via
+     `udisksctl` without root.
+   - `INFO_UF2.TXT`: `TinyUF2 Bootloader 0.9.0` / `Model: FIBO_75` /
+     `Board-ID: FIBO_75` / `Date: Aug 19 2024`. (`CURRENT.UF2` = 1,835,008 zero
+     bytes, readout-protected.)
+3. **Live `0.0.47.uf2` flash & post-flash verification**:
+   - Validated official `0.0.47.uf2` (`153,088` B, 299 blocks, family
+     `0x0B4D5075`, flash `0x80040000..0x80052B00`, embedded `36B0:352F` +
+     UTF-16LE `"Rainy 75 RT "`, SHA-256
+     `a11ac0d62e105702ccea5704461754636a2a86569e3883d4f5b8b41ea5a783a5`).
+   - Wrote sequentially in 4096-byte chunks to `RainyDLD` mounted with `sync`:
+     on the final chunk (`151552..153088`), TinyUF2 immediately triggered USB
+     auto-reboot (producing expected `errno 5 / EIO` on the final write) and
+     re-enumerated cleanly as `36B0:352F` in `1.61 s`.
+   - Post-flash readback confirmed **`v0.0.47`** (`packed: 47`,
+     `updateAvailable: false`) with **0 diffs** across `calibration`, `keymap`,
+     `lighting`, `performance`, `profiles`, `switches`, and both `Mac` &
+     `Windows` profiles.
+   - Verified `rainy75rt-cli verify-uf2`, `rainy75rt-cli full-backup`,
+     `rainy75rt-cli diagnose --telemetry`, `rainy75rt-cli calibrate --duration 2`
+     (151 frames in 2 s), and the full 11-step `tests/hardware.rs` suite on
+     `v0.0.47` with **0 kernel USB disconnects**.

@@ -1938,3 +1938,175 @@ fn hid_error_classifiers_handle_linux_windows_and_macos_messages() {
         TransportError::Io(_)
     ));
 }
+
+fn build_synthetic_uf2(
+    family_id: u32,
+    start_addr: u32,
+    vid: u16,
+    pid: u16,
+    product_utf16: &str,
+) -> Vec<u8> {
+    let mut payload = vec![0u8; 256];
+    payload[0..2].copy_from_slice(&vid.to_le_bytes());
+    payload[2..4].copy_from_slice(&pid.to_le_bytes());
+    let utf16: Vec<u8> = product_utf16
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    payload[16..16 + utf16.len()].copy_from_slice(&utf16);
+
+    let mut blk = vec![0u8; crate::firmware::UF2_BLOCK_SIZE];
+    blk[0..4].copy_from_slice(&crate::firmware::UF2_MAGIC_START0.to_le_bytes());
+    blk[4..8].copy_from_slice(&crate::firmware::UF2_MAGIC_START1.to_le_bytes());
+    blk[8..12].copy_from_slice(&crate::firmware::UF2_FLAG_FAMILY_ID_PRESENT.to_le_bytes());
+    blk[12..16].copy_from_slice(&start_addr.to_le_bytes());
+    blk[16..20].copy_from_slice(&256u32.to_le_bytes());
+    blk[20..24].copy_from_slice(&0u32.to_le_bytes());
+    blk[24..28].copy_from_slice(&1u32.to_le_bytes());
+    blk[28..32].copy_from_slice(&family_id.to_le_bytes());
+    blk[32..32 + 256].copy_from_slice(&payload);
+    blk[508..512].copy_from_slice(&crate::firmware::UF2_MAGIC_END.to_le_bytes());
+    blk
+}
+
+/// UF2 validator, SHA-256, INFO_UF2 parser, and DFU entry enforce strict safety checks.
+#[test]
+fn uf2_validator_info_parser_and_dfu_command_enforce_safety_guards() {
+    use crate::firmware::{
+        RAINY75RT_APP_FLASH_START, RAINY75RT_UF2_FAMILY_ID, parse_info_uf2_txt, sha256_hex,
+        validate_uf2_image, verify_uf2_compatible_with_device,
+    };
+    use crate::protocol::OPCODE_ENTER_DFU;
+    use crate::protocol::frame::encode_enter_dfu_request;
+
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let std_uf2 = build_synthetic_uf2(
+        RAINY75RT_UF2_FAMILY_ID,
+        RAINY75RT_APP_FLASH_START,
+        VENDOR_ID,
+        PRODUCT_ID,
+        "Rainy 75 RT ",
+    );
+    let info = validate_uf2_image(&std_uf2).unwrap();
+    assert_eq!(info.edition, FirmwareEdition::Standard);
+    assert!(!info.known_official);
+
+    // Unknown SHA-256 is blocked unless explicit override is enabled.
+    assert!(
+        verify_uf2_compatible_with_device(
+            &info,
+            FirmwareEdition::Standard,
+            Some("Rainy 75 RT "),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        verify_uf2_compatible_with_device(
+            &info,
+            FirmwareEdition::Standard,
+            Some("Rainy 75 RT "),
+            true
+        )
+        .is_ok()
+    );
+    // Edition and USB product mismatches are always blocked.
+    assert!(
+        verify_uf2_compatible_with_device(
+            &info,
+            FirmwareEdition::NetBar,
+            Some("Rainy-75 RT "),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        verify_uf2_compatible_with_device(
+            &info,
+            FirmwareEdition::Unknown,
+            Some("Rainy 75 RT "),
+            true
+        )
+        .is_err()
+    );
+
+    let netbar_uf2 = build_synthetic_uf2(
+        RAINY75RT_UF2_FAMILY_ID,
+        RAINY75RT_APP_FLASH_START,
+        VENDOR_ID,
+        PRODUCT_ID,
+        "Rainy-75 RT ",
+    );
+    assert_eq!(
+        validate_uf2_image(&netbar_uf2).unwrap().edition,
+        FirmwareEdition::NetBar
+    );
+
+    // Reject wrong family ID (Zen 65 RT), wrong variant PID (0x3530), and config-area flash write.
+    let zen_uf2 = build_synthetic_uf2(
+        0x0B4D_5465,
+        RAINY75RT_APP_FLASH_START,
+        VENDOR_ID,
+        PRODUCT_ID,
+        "Rainy 75 RT ",
+    );
+    assert!(validate_uf2_image(&zen_uf2).is_err());
+
+    let j75_uf2 = build_synthetic_uf2(
+        RAINY75RT_UF2_FAMILY_ID,
+        RAINY75RT_APP_FLASH_START,
+        VENDOR_ID,
+        0x3530,
+        "Rainy 75 RT ",
+    );
+    assert!(validate_uf2_image(&j75_uf2).is_err());
+
+    let config_overwrite_uf2 = build_synthetic_uf2(
+        RAINY75RT_UF2_FAMILY_ID,
+        0x8007_0000,
+        VENDOR_ID,
+        PRODUCT_ID,
+        "Rainy 75 RT ",
+    );
+    assert!(validate_uf2_image(&config_overwrite_uf2).is_err());
+
+    let parsed_info = parse_info_uf2_txt(
+        "TinyUF2 Bootloader 0.9.0\r\nModel: FIBO_75\r\nBoard-ID: FIBO_75\r\nDate: Aug 19 2024\r\n",
+    )
+    .unwrap();
+    assert_eq!(parsed_info.board_id, "FIBO_75");
+    assert!(
+        parse_info_uf2_txt("TinyUF2 Bootloader 0.9.0\nModel: OTHER\nBoard-ID: OTHER_BOARD\n")
+            .is_err()
+    );
+
+    // Confirm 0xFC frame encoding, single TX + immediate disconnect, and 0x74 Unknown on corrupt frame.
+    let dfu_req = encode_enter_dfu_request();
+    assert_eq!(&dfu_req[..5], &[0xBE, OPCODE_ENTER_DFU, 0x05, 0x00, 0xED]);
+    assert!(dfu_req[5..].iter().all(|&b| b == 0));
+
+    let corrupt_reply = [0x99u8; REPORT_SIZE];
+    let transport = MockTransport::new(vec![
+        Ok(Some(build_read_response(
+            REGION_FIRMWARE_VERSION.address,
+            &[47, 0, 0, 0],
+        ))),
+        Ok(Some(corrupt_reply)),
+    ]);
+    let mut client = Rainy75RtClient::new(transport, fast_config());
+    let status = client.read_firmware_status().unwrap();
+    assert_eq!(status.edition, FirmwareEdition::Unknown);
+
+    client.enter_dfu_mode().unwrap();
+    assert!(!client.is_connected());
+    assert!(client.transport().closed);
+    assert_eq!(client.transport().writes.last().unwrap(), &dfu_req);
+}

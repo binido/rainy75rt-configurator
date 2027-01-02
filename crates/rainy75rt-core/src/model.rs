@@ -392,6 +392,7 @@ pub struct TelemetryFrame {
 pub enum FirmwareEdition {
     Standard,
     NetBar,
+    Unknown,
 }
 
 /// Combined firmware version and `0x74` edition status.

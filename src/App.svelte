@@ -49,10 +49,13 @@
     disconnectDevice,
     exportConfigBackup,
     exportConfigSections,
+    exportFullBackupToDisk,
     finishManualCalibration,
+    flashFirmwareUf2,
     getConnectionStatus,
     getDeviceInfo,
     getDynamicEffects,
+    getFirmwareFlashSupport,
     getFirmwareStatus,
     getGamePresets,
     getSupportedKeycodes,
@@ -85,6 +88,7 @@
     updateLightingGlobal,
     updatePerKeyLighting,
     updatePerformance,
+    validateUf2File,
   } from "$lib/ipc.js";
   import { formatHex16 } from "$lib/format.js";
   import { parseTabFromSearch, type AppTab } from "$lib/selection.js";
@@ -107,6 +111,8 @@
     DeviceSnapshot,
     DksKeyConfig,
     DynamicEffectPreset,
+    FirmwareFlashResult,
+    FirmwareFlashSupport,
     FirmwareStatusInfo,
     GamePresetInfo,
     ImportOptions,
@@ -120,6 +126,7 @@
     SwitchPresetInfo,
     SwitchType,
     TelemetryFrame,
+    Uf2ValidationReport,
   } from "$lib/types.js";
 
   const prefersDark = new MediaQuery("prefers-color-scheme: dark");
@@ -145,6 +152,12 @@
   });
   let snapshot = $state<DeviceSnapshot | null>(null);
   let firmwareStatus = $state<FirmwareStatusInfo | null>(null);
+  let flashSupport = $state<FirmwareFlashSupport | null>(null);
+  let uf2FileName = $state<string | null>(null);
+  let uf2Bytes = $state<number[] | null>(null);
+  let uf2Report = $state<Uf2ValidationReport | null>(null);
+  let flashingFirmware = $state(false);
+  let lastFlashResult = $state<FirmwareFlashResult | null>(null);
   let loadedSlot = $state<AdvancedKeySlot | null>(null);
   let preImportBackup = $state<ConfigBackup | null>(null);
   let testerRunning = $state(false);
@@ -315,6 +328,74 @@
     await runAction(async () => {
       firmwareStatus = await getFirmwareStatus();
     });
+  }
+
+  async function handleSaveFullBackup() {
+    await runAction(async () => {
+      const savedPath = await exportFullBackupToDisk();
+      notice = `${m.status_full_backup_saved()} (${savedPath})`;
+    });
+  }
+
+  async function handleValidateUf2(filename: string, bytes: number[]) {
+    await runAction(async () => {
+      uf2FileName = filename;
+      uf2Bytes = bytes;
+      uf2Report = null;
+      const report = await validateUf2File(bytes);
+      uf2Report = report;
+      if (report.deviceEdition && status.summary) {
+        firmwareStatus = {
+          current: status.summary.firmware,
+          edition: report.deviceEdition,
+          recommendedFile:
+            report.deviceEdition === "netBar"
+              ? "0.0.53-netbar.uf2"
+              : report.deviceEdition === "standard"
+                ? "0.0.47.uf2"
+                : "unknown",
+          updateAvailable: status.summary.firmware.updateAvailable,
+        };
+      }
+    });
+  }
+
+  function handleClearUf2() {
+    uf2FileName = null;
+    uf2Bytes = null;
+    uf2Report = null;
+  }
+
+  async function handleFlashFirmware(allowUnknownHash: boolean) {
+    if (!uf2FileName || !uf2Bytes) return;
+    if (testerRunning || calibrationRunning) {
+      notice = null;
+      error = {
+        code: testerRunning ? "tester_active" : "calibration_active",
+        message: m.reboot_blocked_tester(),
+        hint: null,
+      };
+      return;
+    }
+    const name = uf2FileName;
+    const bytes = uf2Bytes;
+    flashingFirmware = true;
+    try {
+      await runAction(async () => {
+        const result = await flashFirmwareUf2(name, bytes, allowUnknownHash);
+        lastFlashResult = result;
+        uf2FileName = null;
+        uf2Bytes = null;
+        uf2Report = null;
+        status = await getConnectionStatus();
+        snapshot = await readDeviceConfig();
+        firmwareStatus = await getFirmwareStatus();
+        hasUnsavedChanges = false;
+        notice = `${m.fw_flash_success()} (${result.previousFirmware.display} -> ${result.currentFirmware.display})`;
+      });
+    } finally {
+      flashingFirmware = false;
+    }
   }
 
   async function handleReadConfig() {
@@ -805,12 +886,14 @@
 
     void (async () => {
       try {
-        [keycodes, effects, presets, switchPresets] = await Promise.all([
-          getSupportedKeycodes(),
-          getDynamicEffects(),
-          getGamePresets(),
-          getSwitchPresets(),
-        ]);
+        [keycodes, effects, presets, switchPresets, flashSupport] =
+          await Promise.all([
+            getSupportedKeycodes(),
+            getDynamicEffects(),
+            getGamePresets(),
+            getSwitchPresets(),
+            getFirmwareFlashSupport(),
+          ]);
         unlistenFrame = await onKeyTesterFrame((frame) => {
           telemetry = frame;
           telemetryFrames += 1;
@@ -1244,6 +1327,11 @@
               summary={activeSummary}
               {snapshot}
               {firmwareStatus}
+              {flashSupport}
+              {uf2FileName}
+              {uf2Report}
+              {flashingFirmware}
+              {lastFlashResult}
               {hasUnsavedChanges}
               {testerRunning}
               {calibrationRunning}
@@ -1252,7 +1340,11 @@
               onReloadConfig={handleReadConfig}
               onCheckFirmwareStatus={handleCheckFirmwareStatus}
               onExportBackup={handleExportBackup}
+              onSaveFullBackup={handleSaveFullBackup}
               onRebootKeyboard={handleRebootKeyboard}
+              onValidateUf2={handleValidateUf2}
+              onClearUf2={handleClearUf2}
+              onFlashFirmware={handleFlashFirmware}
               onRestoreFile={handleRestoreFile}
             />
           {/if}

@@ -334,13 +334,56 @@ export interface TelemetryFrame {
   averaged: boolean;
 }
 
-export type FirmwareEdition = "standard" | "netBar";
+export type FirmwareEdition = "standard" | "netBar" | "unknown";
 
 export interface FirmwareStatusInfo {
   current: FirmwareVersion;
   edition: FirmwareEdition;
   recommendedFile: string;
   updateAvailable: boolean;
+}
+
+export interface ValidatedUf2Info {
+  fileSize: number;
+  blockCount: number;
+  payloadBytes: number;
+  familyId: number;
+  startAddress: number;
+  endAddress: number;
+  edition: FirmwareEdition;
+  productString: string;
+  sha256: string;
+  knownOfficial: boolean;
+  knownLabel: string | null;
+}
+
+export interface Uf2ValidationReport {
+  uf2: ValidatedUf2Info;
+  deviceEdition: FirmwareEdition | null;
+  compatible: boolean;
+  compatibilityError: string | null;
+}
+
+export interface DfuBootloaderInfo {
+  bootloader: string;
+  model: string;
+  boardId: string;
+  date: string | null;
+  volumeLabel: string | null;
+}
+
+export interface FirmwareFlashSupport {
+  activeFlashSupported: boolean;
+  platform: string;
+  reason: string | null;
+}
+
+export interface FirmwareFlashResult {
+  previousFirmware: FirmwareVersion;
+  currentFirmware: FirmwareVersion;
+  uf2: ValidatedUf2Info;
+  bootloader: DfuBootloaderInfo;
+  backupPath: string;
 }
 
 export interface DeviceSummary {

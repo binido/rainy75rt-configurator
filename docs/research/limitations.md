@@ -16,15 +16,18 @@ the physical Rainy 75 RT (`v0.0.43`).
   (silent on Standard retail firmware -> `0.0.47.uf2`), profile switch `0xC0`
   (echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect), manual
   calibration stream `0xFE` (`0xFE 01` autonomous ~83.3 Hz 979-byte `0xFD`
-  stream, `0xFE 00` immediate stop with 0 stray frames), and guarded keyboard
+  stream, `0xFE 00` immediate stop with 0 stray frames), guarded keyboard
   reboot `0xFF` (no ack, USB drop ~236 ms, re-enumeration ~2.2–2.3 s, 0 diffs
-  on saved flash).
+  on saved flash), and wired DFU bootloader entry `0xFC` (`34B7:1001`
+  `Wob FIBO_75`, TinyUF2 0.9.0, `RainyDLD` volume, live `v0.0.43 -> v0.0.47`
+  upgrade on Linux with 0 diffs across profiles and calibration).
 - **Not sent** (so behaviour remains Documented, not Confirmed): reset profile
-  `0xEE`, factory recovery `0xEF`, DFU `0xFC`, and all wireless
-  firmware-download opcodes (`0x80`–`0x83`).
+  `0xEE`, factory recovery `0xEF`, and all wireless firmware-download opcodes
+  (`0x80`–`0x83`).
 - Consequences:
-  - Cold power-cycle persistence of a mutated `0x02` save (vs. unsaved RAM)
-    and destructive reset/DFU effects remain untested on hardware.
+  - Cold power-cycle persistence of a mutated `0x02` save (vs. unsaved RAM),
+    destructive reset (`0xEE`/`0xEF`) effects, and Windows/macOS DFU flashing
+    remain untested on physical hardware.
   - `currentConfig` bytes 1–3, 5–7, and 9–11 remain unidentified (always zero
     on live unit), although `0x8008xxxx` per-profile banking vs. `0x8007xxxx`
     global storage is now Confirmed.

@@ -32,9 +32,11 @@ Hall-effect calibration (`0xFE` + `top_value`/`bot_value` write/verify +
 one-click Undo), 81-key ADC calibration bounds inspection,
 click-and-drag multi-key selection on the 81-key canvas, System/Light/Dark
 themes, Release Notes and Help/udev drawers, confirmed guarded keyboard reboot
-(`0xFF`), and offline calibration guidance. Destructive/DFU commands
-(`0xEE` profile reset, `0xEF` factory recovery, `0xFC` DFU flashing) remain
-intentionally gated until separately authorized.
+(`0xFF`), confirmed Linux-only guarded DFU firmware updates (`0xFC` +
+`RainyDLD` TinyUF2, strict local `.uf2` SHA-256/PID/edition validator, full
+schema v3 pre-flash backup, zero bundled vendor firmware), and offline
+calibration guidance. Destructive reset commands (`0xEE` profile reset, `0xEF`
+factory recovery) remain intentionally gated until separately authorized.
 
 | Platform / Target            | Automated Build & Tests | Physical Hardware |
 | ---------------------------- | ----------------------- | ----------------- |
@@ -79,7 +81,7 @@ pnpm start
 ## Layout
 
 - `crates/rainy75rt-core/` — Tauri-independent HID transport, protocol codec, backup/restore, presets, and serialized client.
-- `crates/rainy75rt-cli/` — standalone CLI (`detect`, `info`, `serial`, `fw-status`, `check`, `read-config`, `diagnose`, `telemetry`, `calibrate`, `keycodes`, `effects`, `presets`, `switches`, `backup`, `restore`, `import`, `switch-profile`, `rename-profile`, `set-profile-enabled`, `set-key`, `set-lighting`, `set-performance`, `set-socd`, `read-advanced`, `set-combo`, `set-dks`, `clear-advanced`, `apply-preset`, `set-switch`, `set-auto-calib`, `save`, `reboot`).
+- `crates/rainy75rt-cli/` — standalone CLI (`detect`, `info`, `serial`, `fw-status`, `check`, `read-config`, `diagnose`, `telemetry`, `calibrate`, `full-backup`, `verify-uf2`, `flash-firmware`, `keycodes`, `effects`, `presets`, `switches`, `backup`, `restore`, `import`, `switch-profile`, `rename-profile`, `set-profile-enabled`, `set-key`, `set-lighting`, `set-performance`, `set-socd`, `read-advanced`, `set-combo`, `set-dks`, `clear-advanced`, `apply-preset`, `set-switch`, `set-auto-calib`, `save`, `reboot`).
 - `src-tauri/` — desktop entry point, serialized session state, and typed IPC commands.
 - `src/` — Svelte 5 frontend, Tailwind CSS, shadcn-svelte tokens, and Paraglide JS localization.
 - `messages/` — English (default) and Russian messages. Paraglide reads the

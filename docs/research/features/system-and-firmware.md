@@ -72,8 +72,35 @@ From 其他设置 → 固件信息 → 更新 (shown because `firmwareOpenStatus
    (`[0x81,0,lenCheck4LE,0x06]`, 62-byte `0x80` data chunks, 56-byte `0x82`
    address chunks, `0x83,0` finish; not applicable to RT).
 
-**Confidence:** all **Documented** from the live legacy bundle; firmware
-version read **Confirmed**; no DFU or firmware file download was triggered.
+**Confidence:** **Confirmed** live on Linux x86_64 (upgraded physical Rainy 75 RT
+`v0.0.43 -> v0.0.47` on 2027-01-02):
+
+- `0xFC` (`BE FC 05 00 ED`, 1025-byte Report-ID-0 write) emits no HID ack and
+  re-enumerates USB after ~1.5 s as **`34B7:1001`** (`Manufacturer: Wob`,
+  `Product: FIBO_75`, `SerialNumber: 48504D6963726F2053656D6920534800` =
+  `"HPMicro Semi SH\0"`).
+- Block device: 32.1 MiB removable USB `vfat` volume labeled **`RainyDLD`**
+  (not `DLD` as claimed in vendor i18n text), `MODEL=UF2 Bootloader`.
+- `INFO_UF2.TXT` verbatim:
+  `TinyUF2 Bootloader 0.9.0` / `Model: FIBO_75` / `Board-ID: FIBO_75` /
+  `Date: Aug 19 2024`. (`CURRENT.UF2` is 1,835,008 zero bytes, read-protected.)
+- Official `0.0.47.uf2` (153,088 B, 299 blocks, SHA-256
+  `a11ac0d62e105702ccea5704461754636a2a86569e3883d4f5b8b41ea5a783a5`):
+  - UF2 family ID `0x0B4D5075` (shared by `0x352F`, `0x3530`, `0x3531`; Zen 65 RT
+    uses `0x0B4D5465`), app flash range `0x80040000..0x80052B00` (strictly below
+    `0x80070000` config/calibration).
+  - Embeds USB VID:PID `0x36B0:0x352F` and UTF-16LE product string
+    `"Rainy 75 RT "` (Standard) vs `"Rainy-75 RT "` (NetBar `0.0.53-netbar.uf2`).
+- **Why vendor `wobwxe.com` fails on Linux/macOS**: vendor JS calls
+  `a = await i.createWritable(); await a.write(e)` **without** `await a.close()`,
+  leaving Chromium's `.crswap` file uncommitted, and Linux does not always
+  auto-mount `RainyDLD`.
+- **Linux auto-reboot `EIO` behavior**: on receiving the final UF2 block (#298),
+  TinyUF2 immediately reboots USB (`~1.61 s` to `36B0:352F`), causing the final
+  `write()`/`fsync()` call to return `EIO` (`errno 5`); post-reboot `0x04` readback
+  confirmed `v0.0.47` (`packed 47`, `updateAvailable: false`) with **zero loss**
+  across all calibration bounds, switches, lighting, keymaps, and both profiles
+  (`Mac` and `Windows`).
 
 ## Device serial number
 
@@ -133,11 +160,12 @@ Hidden for RT:
 
 ## Limitations / unknowns
 
-- Reset/factory/DFU behaviour (`0xEE`/`0xEF`/`0xFC`) was not executed (safety
-  gate pending separate explicit consent). Whether `0xEF` clears profile names,
+- Reset/factory behaviour (`0xEE`/`0xEF`) was not executed (safety gate
+  pending separate explicit consent). Whether `0xEF` clears profile names,
   calibration, and all flash regions beyond settings is firmware-defined and
-  not verified. (`0xFF` reboot is Confirmed on `v0.0.43` with 0 diffs across
-  all saved flash regions.)
+  not verified. (`0xFF` reboot and `0xFC` DFU + `v0.0.43 -> v0.0.47` upgrade
+  are Confirmed on Linux with 0 diffs across saved flash regions.)
 - Exact `0x74` NetBar response payload on a NetBar unit is not observed (our
   retail unit returns silence as expected for Standard edition).
-- Firmware `.uf2` files were not downloaded or inspected.
+- Active `0xFC` DFU flashing has been hardware-verified on Linux x86_64 only;
+  Windows and macOS DFU behavior remains unverified and disabled in builds.

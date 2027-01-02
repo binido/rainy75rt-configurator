@@ -1,19 +1,24 @@
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rainy75rt_core::{
     AdvancedKeySlot, BackupRestoreScope, CalibrationAccumulator, CalibrationApplyResult,
     CalibrationConfig, ComboKeyConfig, ConfigBackup, DetectedDevice, DeviceSnapshot, DeviceSummary,
-    DksKeyConfig, DynamicEffectPreset, Error, FirmwareStatusInfo, GamePresetInfo, ImportOptions,
-    ImportResult, KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig, LightingGlobalUpdate,
+    DksKeyConfig, DynamicEffectPreset, Error, FirmwareEdition, FirmwareFlashResult,
+    FirmwareFlashSupport, FirmwareStatusInfo, GamePresetInfo, ImportOptions, ImportResult,
+    KeyLayer, KeycodeInfo, KeymapConfig, LightingConfig, LightingGlobalUpdate,
     PerKeyLightingUpdate, PerformanceConfig, PerformanceUpdate, ProfileState, Rainy75RtClient,
-    SocdQuickPair, SwitchPresetInfo, SwitchType, dynamic_effect_presets, enumerate_devices,
-    fixed_switch_presets, game_presets, supported_keycodes,
+    SocdQuickPair, SwitchPresetInfo, SwitchType, ValidatedUf2Info, dynamic_effect_presets,
+    enumerate_devices, firmware_flash_support, fixed_switch_presets, game_presets,
+    is_active_dfu_supported, supported_keycodes, validate_uf2_image,
+    verify_uf2_compatible_with_device, wait_and_flash_linux_dfu,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::{AppState, ConnectedSession, ConnectionStatus, IpcError};
 
@@ -940,4 +945,196 @@ pub async fn restore_calibration_bounds(
         })
     })
     .await
+}
+
+/// Combined UF2 validation result paired with connected-device compatibility checks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Uf2ValidationReport {
+    pub uf2: ValidatedUf2Info,
+    pub device_edition: Option<FirmwareEdition>,
+    pub compatible: bool,
+    pub compatibility_error: Option<String>,
+}
+
+/// Reports whether active `0xFC` DFU flashing is enabled on the current OS build.
+#[tauri::command]
+pub fn get_firmware_flash_support() -> FirmwareFlashSupport {
+    firmware_flash_support()
+}
+
+/// Strictly validates a user-selected local `.uf2` file and checks connected keyboard compatibility.
+#[tauri::command]
+pub async fn validate_uf2_file(
+    state: State<'_, AppState>,
+    bytes: Vec<u8>,
+) -> Result<Uf2ValidationReport, IpcError> {
+    state.stop_tester();
+    state.cancel_calibration();
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        let uf2 = validate_uf2_image(&bytes).map_err(IpcError::from)?;
+        let mut guard = session_lock
+            .lock()
+            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        if let Some(active) = guard.as_mut() {
+            let status = active
+                .client
+                .read_firmware_status()
+                .map_err(IpcError::from)?;
+            let compat = verify_uf2_compatible_with_device(
+                &uf2,
+                status.edition,
+                active.device.product.as_deref(),
+                true,
+            );
+            Ok(Uf2ValidationReport {
+                uf2,
+                device_edition: Some(status.edition),
+                compatible: compat.is_ok(),
+                compatibility_error: compat.err().map(|e| e.to_string()),
+            })
+        } else {
+            Ok(Uf2ValidationReport {
+                uf2,
+                device_edition: None,
+                compatible: false,
+                compatibility_error: Some(
+                    "Connect the Rainy 75 RT first to check edition match.".to_owned(),
+                ),
+            })
+        }
+    })
+    .await
+}
+
+/// Exports a complete schema v3 device backup (globals + all enabled profiles) directly to disk.
+#[tauri::command]
+pub async fn export_full_backup_to_disk(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, IpcError> {
+    state.stop_tester();
+    state.cancel_calibration();
+    let backup_dir = resolve_backup_dir(&app)?;
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        with_connected_session(&session_lock, |active| {
+            let full = active.client.export_full_device_backup()?;
+            write_full_backup_file(&backup_dir, "rainy75rt-full-backup", &full)
+        })
+    })
+    .await
+}
+
+/// Executes the guarded Linux-only DFU firmware update (`0xFC` + `RainyDLD` sequential UF2 write).
+#[tauri::command]
+pub async fn flash_firmware_uf2(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    filename: String,
+    bytes: Vec<u8>,
+    allow_unknown_hash: bool,
+) -> Result<FirmwareFlashResult, IpcError> {
+    if !is_active_dfu_supported() {
+        return Err(IpcError::from(Error::InvalidParameter(
+            firmware_flash_support()
+                .reason
+                .unwrap_or_else(|| "active DFU flashing is disabled on this OS".to_owned()),
+        )));
+    }
+    state.stop_tester();
+    state.cancel_calibration();
+    let backup_dir = resolve_backup_dir(&app)?;
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        let uf2 = validate_uf2_image(&bytes).map_err(IpcError::from)?;
+
+        let (previous_firmware, backup_path) = {
+            let mut guard = session_lock
+                .lock()
+                .map_err(|_| IpcError::internal("session lock poisoned"))?;
+            let active = guard.as_mut().ok_or(Error::NotConnected)?;
+            let status = active.client.read_firmware_status()?;
+            verify_uf2_compatible_with_device(
+                &uf2,
+                status.edition,
+                active.device.product.as_deref(),
+                allow_unknown_hash,
+            )?;
+
+            let full = active.client.export_full_device_backup()?;
+            let prefix = format!("rainy75rt-pre-flash-{}", status.current.display);
+            let saved_path = write_full_backup_file(&backup_dir, &prefix, &full)?;
+
+            active.client.enter_dfu_mode()?;
+            *guard = None;
+            (status.current, saved_path)
+        };
+
+        let bootloader = wait_and_flash_linux_dfu(&bytes, &filename, Duration::from_secs(15))
+            .map_err(IpcError::from)?;
+
+        let (device, mut client) = Rainy75RtClient::connect(None).map_err(IpcError::from)?;
+        let summary = match client.read_device_summary(device.clone()) {
+            Ok(summary) => summary,
+            Err(err) => {
+                client.disconnect();
+                return Err(IpcError::from(err));
+            }
+        };
+        let current_firmware = summary.firmware.clone();
+
+        let mut guard = session_lock
+            .lock()
+            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        *guard = Some(ConnectedSession {
+            device,
+            client,
+            summary: Some(summary),
+        });
+
+        Ok(FirmwareFlashResult {
+            previous_firmware,
+            current_firmware,
+            uf2,
+            bootloader,
+            backup_path,
+        })
+    })
+    .await
+}
+
+fn resolve_backup_dir(app: &AppHandle) -> Result<PathBuf, IpcError> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| IpcError::internal(format!("could not resolve app data dir: {err}")))?;
+    let dir = base.join("backups");
+    fs::create_dir_all(&dir)
+        .map_err(|err| IpcError::internal(format!("could not create backup dir: {err}")))?;
+    Ok(dir)
+}
+
+fn write_full_backup_file(
+    dir: &std::path::Path,
+    prefix: &str,
+    backup: &rainy75rt_core::FullDeviceBackup,
+) -> Result<String, Error> {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let path = dir.join(format!("{prefix}-{ts}.json"));
+    let text = serde_json::to_string_pretty(backup)
+        .map_err(|err| Error::InvalidParameter(format!("failed serializing full backup: {err}")))?;
+    fs::write(&path, &text)
+        .map_err(|err| Error::Transport(format!("failed writing backup file: {err}")))?;
+    if fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(true) {
+        return Err(Error::Transport(format!(
+            "pre-flash backup verification failed for {}",
+            path.to_string_lossy()
+        )));
+    }
+    Ok(path.to_string_lossy().into_owned())
 }

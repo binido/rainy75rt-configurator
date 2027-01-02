@@ -15,6 +15,8 @@ import type {
   DeviceSummary,
   DksKeyConfig,
   DynamicEffectPreset,
+  FirmwareFlashResult,
+  FirmwareFlashSupport,
   FirmwareStatusInfo,
   GamePresetInfo,
   ImportOptions,
@@ -33,6 +35,7 @@ import type {
   SwitchPresetInfo,
   SwitchType,
   TelemetryFrame,
+  Uf2ValidationReport,
 } from "./types.js";
 
 export function isDesktopRuntime(): boolean {
@@ -393,4 +396,34 @@ export async function onCalibrationStopped(
 ): Promise<UnlistenFn> {
   requireDesktop();
   return listen("calibration-stopped", () => handler());
+}
+
+export async function getFirmwareFlashSupport(): Promise<FirmwareFlashSupport> {
+  requireDesktop();
+  return invoke<FirmwareFlashSupport>("get_firmware_flash_support");
+}
+
+export async function validateUf2File(
+  bytes: number[],
+): Promise<Uf2ValidationReport> {
+  requireDesktop();
+  return invoke<Uf2ValidationReport>("validate_uf2_file", { bytes });
+}
+
+export async function exportFullBackupToDisk(): Promise<string> {
+  requireDesktop();
+  return invoke<string>("export_full_backup_to_disk");
+}
+
+export async function flashFirmwareUf2(
+  filename: string,
+  bytes: number[],
+  allowUnknownHash: boolean,
+): Promise<FirmwareFlashResult> {
+  requireDesktop();
+  return invoke<FirmwareFlashResult>("flash_firmware_uf2", {
+    filename,
+    bytes,
+    allowUnknownHash,
+  });
 }

@@ -258,9 +258,9 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 - [ ] Implement confirmed destructive reset commands with strict double-confirmation dialogs and automatic pre-action backup (**intentionally gated — require separate explicit consent before hardware verification**):
   - Reset current profile (`0xEE`) — `F-SYS-03`
   - Factory recovery (`0xEF`) — `F-SYS-04`
-- [x] Firmware status & manual update guidance (version check, `0x74` edition check, manual `.uf2` instructions without shipping proprietary binaries; active DFU flashing `0xFC` remains explicitly locked for safety) — `F-DEV-02`, `F-SYS-05`, `F-SYS-06`
+- [x] Firmware status & guarded Linux DFU update (`0xFC` + `RainyDLD` TinyUF2 0.9.0, local `.uf2` SHA-256/PID/Standard-vs-NetBar validator, mandatory schema v3 full pre-flash backup, double confirmation, no bundled vendor binaries; active flashing stays disabled on Windows/macOS until verified on physical hardware) — `F-DEV-02`, `F-SYS-05`, `F-SYS-06`
 - [x] Full desktop UI redesign: sidebar desktop shell, interactive 81-key ANSI 75% canvas with click-and-drag rectangular multi-key selection, System/Light/Dark theme switcher, URL tab sync, Release Notes & Help/udev drawers, Key Tester Save/Reboot and disconnect unsaved-change guards, full `en`/`ru` localization — `F-APP-01`..`F-APP-05`, `F-DEV-04`, `F-ADV-07`, `F-KEY-14`, `F-HE-14`
-- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every non-destructive Rainy 75 RT feature plus guarded `0xFF` reboot and `0xFE` manual calibration implemented and verified on Linux; only consent-gated destructive/DFU opcodes `0xEE`, `0xEF`, `0xFC` remain locked)
+- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every applicable Rainy 75 RT feature including `0xFF` reboot, `0xFE` manual calibration, and Linux `0xFC` DFU firmware update implemented and verified on Linux; only destructive reset opcodes `0xEE`, `0xEF` remain locked)
 
 ### Hardware & Visual Verification
 
@@ -269,10 +269,10 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ### Exit Criteria
 
-- All non-destructive applicable Rainy 75 RT features plus guarded `0xFF` reboot
-  and `0xFE` manual calibration in `feature-matrix.md` marked Implemented and
-  Tested on Linux; destructive/DFU commands (`0xEE`, `0xEF`, `0xFC`) explicitly
-  documented as safety-gated until authorized.
+- All applicable Rainy 75 RT features including guarded `0xFF` reboot, `0xFE`
+  manual calibration, and Linux `0xFC` DFU firmware update in `feature-matrix.md`
+  marked Implemented and Tested on Linux; destructive reset commands (`0xEE`,
+  `0xEF`) explicitly documented as safety-gated until authorized.
 
 ---
 

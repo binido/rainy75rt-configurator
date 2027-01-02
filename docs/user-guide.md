@@ -8,12 +8,12 @@ troubleshooting for the independent, open-source **Rainy 75 RT Configurator**.
 This configurator is strictly scoped to the **WOBKEY Rainy 75 RT**
 (`VID 0x36B0`, `PID 0x352F`, vendor HID interface 2 `0xFF60:0x0061`).
 
-| Target                       | Build & Mock Tests | Physical Hardware Validation | Notes                                                               |
-| ---------------------------- | ------------------ | ---------------------------- | ------------------------------------------------------------------- |
-| Linux x86_64 (`36B0:352F`)   | Verified           | **Verified** (fw `v0.0.43`)  | Full read/write, telemetry, calibration, reboot, 0 USB disconnects  |
-| Windows x86_64 (`36B0:352F`) | CI workflow        | **Not yet verified**         | Compiles & passes mock tests; real Windows HID testing still needed |
-| macOS ARM64/x86_64           | CI workflow        | **Not yet verified**         | Compiles & passes mock tests; real macOS IOHID testing still needed |
-| Secondary PIDs `3530`/`3531` | Unsupported        | **Not tested**               | Intentionally excluded until physical devices are verified          |
+| Target                       | Build & Mock Tests | Physical Hardware Validation          | Notes                                                                         |
+| ---------------------------- | ------------------ | ------------------------------------- | ----------------------------------------------------------------------------- |
+| Linux x86_64 (`36B0:352F`)   | Verified           | **Verified** (`v0.0.43` -> `v0.0.47`) | Full read/write, telemetry, calibration, reboot, DFU flash, 0 USB disconnects |
+| Windows x86_64 (`36B0:352F`) | CI workflow        | **Not yet verified**                  | Compiles & passes mock tests; real Windows HID testing still needed           |
+| macOS ARM64/x86_64           | CI workflow        | **Not yet verified**                  | Compiles & passes mock tests; real macOS IOHID testing still needed           |
+| Secondary PIDs `3530`/`3531` | Unsupported        | **Not tested**                        | Intentionally excluded until physical devices are verified                    |
 
 Do not assume compatibility with standard Rainy 75 (`0x320F:0x5055`), Rainy 98,
 or Zen 65 RT — those models use different HID protocols and memory layouts.
@@ -104,19 +104,28 @@ group-managed setups.
   3. Press every key fully to bottom-out until it turns green.
   4. Press **F + N + S** together to save and exit.
 
-### 5. Intentionally Locked Commands
+### 5. Guarded Firmware Updates (`0xFC` DFU) & Locked Reset Commands
 
-To protect your keyboard from accidental data loss or bricking, three
-high-risk commands remain disabled until explicitly authorized and verified:
-
-- `0xEE` — Reset current profile
-- `0xEF` — Factory recovery
-- `0xFC` — Enter DFU firmware flash mode
-
-No proprietary vendor firmware `.uf2` binaries are bundled or distributed. Use
-**System > Check edition** (`0x74`) to confirm whether your board uses Standard
-(`0.0.47.uf2`) or NetBar (`0.0.53-netbar.uf2`) firmware and follow the official
-WOBKEY updater if you choose to upgrade firmware.
+- **Firmware updates are irreversible**: WOBKEY does not host older rollback
+  `.uf2` files (for example, `0.0.43.uf2` returns HTTP 404). No proprietary
+  vendor `.uf2` binaries are bundled or automatically downloaded — download the
+  official `.uf2` file from WOBKEY yourself and choose it locally.
+- **Strict pre-flash checks**: before touching `0xFC`, the configurator verifies
+  UF2 structure, family ID `0x0B4D5075`, app flash bounds
+  `0x80040000..=0x8006FFFF`, embedded USB `36B0:352F` descriptor, Standard
+  (`"Rainy 75 RT "`) vs. NetBar (`"Rainy-75 RT "`) edition match, and known
+  official SHA-256 (blocking unverified hashes by default because TinyUF2 does
+  not verify cryptographic signatures).
+- **Platform gate & full pre-flash backup**: active `0xFC` + `RainyDLD` flashing
+  is enabled **only on Linux** (hardware-verified `v0.0.43 -> v0.0.47`) and
+  automatically writes a complete schema v3 backup (all `0x8007xxxx` globals +
+  all enabled profiles) directly to disk first. On Windows and macOS, active
+  flashing stays disabled until verified on physical hardware, while local
+  `.uf2` validation and full backups remain available.
+- **Locked destructive resets**: two reset commands remain disabled until
+  separately authorized:
+  - `0xEE` — Reset current profile
+  - `0xEF` — Factory recovery
 
 ---
 
@@ -129,8 +138,11 @@ rainy75rt-cli detect                       # Find Rainy 75 RT vendor HID interfa
 rainy75rt-cli info                         # USB identity, MCU serial (0x1D), firmware, active profile
 rainy75rt-cli diagnose --telemetry         # Non-destructive health check + live telemetry sample
 rainy75rt-cli read-config --all            # Dump all 81 keys and full configuration
-rainy75rt-cli backup --out backup.json     # Save lossless schema v2 JSON backup
-rainy75rt-cli telemetry --frames 20        # Stream ~25 Hz live key depth
+rainy75rt-cli backup --out backup.json        # Save active-profile schema v2 JSON backup
+rainy75rt-cli full-backup --out full.json     # Save complete schema v3 backup (all profiles + calibration)
+rainy75rt-cli verify-uf2 --file 0.0.47.uf2    # Strictly validate a local .uf2 file offline
+rainy75rt-cli flash-firmware --file 0.0.47.uf2 --backup pre.json --yes  # Linux-only guarded DFU update
+rainy75rt-cli telemetry --frames 20           # Stream ~25 Hz live key depth
 rainy75rt-cli calibrate --duration 15      # Dry-run ~83 Hz calibration (add --apply to write)
 rainy75rt-cli save                         # Commit RAM edits to flash (0x02)
 rainy75rt-cli reboot --yes                 # Reboot keyboard MCU (0xFF)
