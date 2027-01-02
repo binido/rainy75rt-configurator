@@ -276,19 +276,22 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 
 ---
 
-## Phase 8 — Cross-Platform Validation & Release Preparation
+## Phase 8 — Cross-Platform Validation & Release Preparation (Linux & CI Ready; Windows/macOS Hardware Pending)
 
 **Priority:** P2 | **Dependencies:** Phase 7
 
 ### Tasks
 
-- [ ] Validate HID enumeration, Report-ID-0 1025-byte writes, disconnect recovery, and full test suite on:
-  - Linux x86_64 (provide udev rules package/instructions for `/dev/hidraw*`)
-  - Windows x86_64 (verify exclusive/shared HID handle behavior with Windows HID stack)
-  - macOS ARM64 & x86_64 (verify IOHIDManager / Input Monitoring permissions)
+- [x] Harden cross-platform HID error classification (Linux `hidraw`, Windows exclusive sharing/disconnect codes, macOS `kIOReturnNotPermitted`/`kIOReturnNotAttached`) with deterministic unit tests and OS-aware permission hints
+- [x] Package Linux udev rules (`packaging/linux/99-rainy75rt.rules` with `TAG+="uaccess"` + `GROUP="plugdev"`), generate multi-platform Tauri icons (`32/64/128/256px`, `.ico`, `.icns`), and enable Tauri bundler (`deb`, `rpm`, `pacman`, `appimage`, `nsis`, `msi`, `dmg`) with automatic udev installation on Linux packages
+- [x] Add cross-platform GitHub Actions CI (`.github/workflows/ci.yml`: Linux format/check/lint/test/build + Windows/macOS build & mock tests) and draft release workflow (`.github/workflows/release.yml` building installers + CLI archives + `99-rainy75rt.rules` + `SHA256SUMS.txt`)
+- [x] Publish user safety guide, platform setup instructions, troubleshooting playbook (`docs/user-guide.md`), and `CHANGELOG.md`
+- [x] Validate Linux x86_64 HID enumeration, Report-ID-0 1025-byte writes, disconnect recovery, full automated/hardware suites, standalone CLI, desktop bundle, and SHA-256 checksums on physical hardware
+- [ ] Validate physical HID enumeration, exclusive/shared handle behavior, and full hardware suite on Windows x86_64
+- [ ] Validate physical `IOHIDManager` enumeration, Input Monitoring permissions, and full hardware suite on macOS ARM64 & x86_64
 - [ ] Verify secondary Rainy 75 RT PID variants (`0x3530`, `0x3531`) only if physical hardware becomes available (do not claim support without hardware tests)
-- [ ] Build signed release installers via Tauri bundler, publish checksums, user safety guide, and troubleshooting docs
+- [ ] Configure platform code-signing certificates/secrets (Windows Authenticode / macOS Developer ID notarization) when publishing public signed releases
 
 ### Exit Criteria
 
-- Passing CI + physical hardware verification matrix on every claimed OS/arch.
+- Passing CI + physical hardware verification matrix on every claimed OS/arch (currently Linux x86_64 verified; Windows and macOS explicitly labeled CI-built / hardware-untested until physically verified).

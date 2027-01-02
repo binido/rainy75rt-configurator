@@ -1,5 +1,6 @@
 {
   "productName": "Rainy 75 RT Configurator",
+  "version": "0.1.0",
   "identifier": "io.github.binido.rainy75rt-configurator",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -8,7 +9,48 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Rainy 75 RT Configurator" }]
+    "windows": [
+      {
+        "title": "Rainy 75 RT Configurator",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 880,
+        "minHeight": 600
+      }
+    ]
   },
-  "bundle": { "active": false }
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Open-source configurator for WOBKEY Rainy 75 RT",
+    "longDescription": "Independent clean-room desktop configurator for the WOBKEY Rainy 75 RT (36B0:352F) magnetic keyboard.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/lib/udev/rules.d/99-rainy75rt.rules": "../packaging/linux/99-rainy75rt.rules"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/udev/rules.d/99-rainy75rt.rules": "../packaging/linux/99-rainy75rt.rules"
+        }
+      },
+      "pacman": {
+        "pkgname": "rainy75rt-configurator-bin",
+        "files": {
+          "/usr/lib/udev/rules.d/99-rainy75rt.rules": "../packaging/linux/99-rainy75rt.rules"
+        }
+      }
+    }
+  }
 }

@@ -1,0 +1,8 @@
+# WOBKEY Rainy 75 RT (VID 0x36B0, PID 0x352F) vendor HID access rules
+#
+# Install:
+#   sudo cp 99-rainy75rt.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# Then unplug and reconnect the keyboard over USB.
+
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ATTRS{idProduct}=="352f", MODE="0660", GROUP="plugdev", TAG+="uaccess"

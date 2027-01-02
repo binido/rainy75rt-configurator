@@ -491,3 +491,16 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
 6. **Intentionally gated per safety policy**:
    - Destructive/DFU opcodes (`0xEE`, `0xEF`, `0xFC`) remain unexecuted and
      disabled pending explicit separate user consent.
+
+## Phase 8 Linux release bundle & CLI verification (2027-01-02)
+
+1. **Automated checks & cross-platform error classifier tests**:
+   - `pnpm check`, `pnpm lint`, `cargo clippy -p rainy75rt-core --features hardware-tests --all-targets -- -D warnings`, `pnpm test`, and `pnpm format:check` passed with **44 automated tests** (33 Rust + 11 Vitest, 0 errors, 0 warnings), covering Linux, Windows, and macOS HID error classification.
+2. **Linux installer bundles & SHA-256 verification**:
+   - Built `deb` (`3.51 MiB`), `rpm` (`3.52 MiB`), `pacman` (`3.51 MiB` + `PKGBUILD`), and release `rainy75rt-cli` (`1.9 MiB`) cleanly via `pnpm tauri build --bundles deb,rpm,pacman` and `cargo build --release -p rainy75rt-cli`.
+   - Verified bundle archives include `rainy75rt-configurator`, desktop entry, multi-resolution icons (`32x32`, `128x128`, `256x256@2`), license, and `99-rainy75rt.rules` (`/lib/udev/rules.d/` for `.deb`, `/usr/lib/udev/rules.d/` for `.rpm` / `pacman`).
+3. **Physical hardware verification on Linux x86_64**:
+   - `cargo test -p rainy75rt-core --features hardware-tests --test hardware`: **1 passed, 0 failed** in `4.31 s`.
+   - Release binary `target/release/rainy75rt-cli diagnose --telemetry`: `[PASS]` on `enumerate`, `connect`, `read_snapshot` (24 regions, `v0.0.43`, active profile `Windows`), `telemetry` (`0xFD` 81 keys), and `disconnect`, with **0 USB disconnects** in kernel logs (`journalctl -k`).
+4. **Pending physical verification (not claimed)**:
+   - Windows x86_64 and macOS ARM64/x86_64 builds are validated via GitHub Actions CI only; physical hardware testing on Windows and macOS remains pending. Secondary PIDs (`0x3530`, `0x3531`) remain untested and unsupported.

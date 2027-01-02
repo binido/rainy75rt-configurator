@@ -5,9 +5,13 @@ This project is unofficial and is not affiliated with or endorsed by WOBKEY.
 
 ## Status
 
-Phase 0–7 (non-destructive scope) complete on Linux. Full clean-room
-configurator and protocol research is documented in `docs/research/`, along
-with `docs/architecture.md` and `docs/roadmap.md`.
+Phases 0–7 and Linux release preparation (Phase 8) are complete. Full
+clean-room configurator and protocol research is documented in
+[docs/research/](docs/research/README.md), along with
+[docs/architecture.md](docs/architecture.md),
+[docs/roadmap.md](docs/roadmap.md),
+[docs/user-guide.md](docs/user-guide.md), and
+[CHANGELOG.md](CHANGELOG.md).
 
 `rainy75rt-core`, `rainy75rt-cli`, the Tauri backend, and the redesigned Svelte
 5 desktop UI support Rainy 75 RT (`0x36B0:0x352F`) HID discovery, serialized
@@ -32,8 +36,16 @@ themes, Release Notes and Help/udev drawers, confirmed guarded keyboard reboot
 (`0xEE` profile reset, `0xEF` factory recovery, `0xFC` DFU flashing) remain
 intentionally gated until separately authorized.
 
-Hardware verification so far covers Linux x86_64 only; Windows and macOS
-builds have not been verified on physical hardware yet.
+| Platform / Target            | Automated Build & Tests | Physical Hardware |
+| ---------------------------- | ----------------------- | ----------------- |
+| Linux x86_64 (`36B0:352F`)   | Verified                | **Verified**      |
+| Windows x86_64 (`36B0:352F`) | CI workflow             | Not yet verified  |
+| macOS ARM64 / x86_64         | CI workflow             | Not yet verified  |
+| Secondary PIDs `3530`/`3531` | Unsupported             | Not tested        |
+
+See [docs/user-guide.md](docs/user-guide.md) for Linux udev rules
+([packaging/linux/99-rainy75rt.rules](packaging/linux/99-rainy75rt.rules)),
+safety notes, and troubleshooting.
 
 ## Development
 
@@ -58,6 +70,7 @@ pnpm start
 | `pnpm test`                                                              | Run Vitest and workspace tests                                                   |
 | `pnpm build`                                                             | Build the frontend in `dist/`                                                    |
 | `pnpm build:desktop`                                                     | Build the desktop executable in `target/release/` without installers             |
+| `pnpm build:bundle`                                                      | Build platform installer packages (with udev rules bundled on Linux)             |
 | `cargo run -p rainy75rt-cli -- detect`                                   | Detect connected Rainy 75 RT interfaces                                          |
 | `cargo run -p rainy75rt-cli -- diagnose`                                 | Run non-destructive read-only diagnostics against connected keyboard             |
 | `cargo run -p rainy75rt-cli -- backup --out backup.json`                 | Export lossless open JSON backup of keymap and lighting regions                  |
@@ -71,4 +84,6 @@ pnpm start
 - `src/` — Svelte 5 frontend, Tailwind CSS, shadcn-svelte tokens, and Paraglide JS localization.
 - `messages/` — English (default) and Russian messages. Paraglide reads the
   optional `PARAGLIDE_LOCALE` local storage key on startup.
-- `docs/` — architecture (`architecture.md`), roadmap (`roadmap.md`), and clean-room research (`research/`).
+- `packaging/` — vector app icon source (`icon.svg`) and Linux udev rules (`linux/99-rainy75rt.rules`).
+- `.github/workflows/` — cross-platform CI (`ci.yml`) and release packaging with `SHA256SUMS.txt` (`release.yml`).
+- `docs/` — architecture (`architecture.md`), roadmap (`roadmap.md`), user/safety guide (`user-guide.md`), and clean-room research (`research/`).

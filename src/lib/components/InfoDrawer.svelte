@@ -11,7 +11,7 @@
   let copied = $state(false);
 
   const UDEV_RULE =
-    'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ATTRS{idProduct}=="352f", MODE="0660", GROUP="plugdev"';
+    'KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36b0", ATTRS{idProduct}=="352f", MODE="0660", GROUP="plugdev", TAG+="uaccess"';
 
   const CHANGELOG_ENTRIES = [
     {

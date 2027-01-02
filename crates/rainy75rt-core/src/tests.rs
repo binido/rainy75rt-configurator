@@ -1880,3 +1880,61 @@ fn calibration_accumulator_and_bounds_write_verify_protocol() {
     assert_eq!(written.top_adc[1], 35_000);
     assert_eq!(written.bottom_adc[1], 44_000);
 }
+
+/// Cross-platform HID error classification maps Linux, Windows, and macOS errors to typed variants.
+#[test]
+fn hid_error_classifiers_handle_linux_windows_and_macos_messages() {
+    use crate::transport::{classify_io_error_message, classify_open_error_message};
+
+    for msg in [
+        "Permission denied (os error 13)",
+        "EACCES opening /dev/hidraw4",
+        "IOHIDDeviceOpen failed: kIOReturnNotPermitted",
+        "Operation not permitted (EPERM)",
+        "The process cannot access the file because it is being used by another process",
+        "Sharing violation opening HID path",
+        "Exclusive access denied",
+    ] {
+        assert!(
+            matches!(classify_open_error_message(msg), Error::PermissionDenied(_)),
+            "expected PermissionDenied for {msg}"
+        );
+    }
+
+    for msg in [
+        "No such file or directory",
+        "The system cannot find the file specified",
+    ] {
+        assert!(
+            matches!(classify_open_error_message(msg), Error::DeviceNotFound),
+            "expected DeviceNotFound for {msg}"
+        );
+    }
+
+    for msg in [
+        "Input/output error",
+        "No such device (ENODEV)",
+        "Broken pipe (EPIPE)",
+        "A device attached to the system is not functioning",
+        "Device is not connected (0x0000048F)",
+        "kIOReturnNotAttached",
+        "Device unplugged during transfer",
+    ] {
+        assert!(
+            matches!(
+                classify_io_error_message(msg),
+                TransportError::Disconnected(_)
+            ),
+            "expected Disconnected for {msg}"
+        );
+    }
+
+    assert!(matches!(
+        classify_io_error_message("Access is denied."),
+        TransportError::PermissionDenied(_)
+    ));
+    assert!(matches!(
+        classify_io_error_message("unexpected transient stall"),
+        TransportError::Io(_)
+    ));
+}

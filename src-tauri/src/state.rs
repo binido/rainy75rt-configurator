@@ -110,12 +110,7 @@ impl From<Error> for IpcError {
                     "Connect the Rainy 75 RT over USB and close any browser tab holding WebHID access.",
                 ),
             ),
-            Error::PermissionDenied(_) => (
-                "permission_denied",
-                Some(
-                    "On Linux, ensure your user has hidraw permissions (for example via the plugdev group or a udev rule for 36b0:352f).",
-                ),
-            ),
+            Error::PermissionDenied(_) => ("permission_denied", Some(permission_denied_hint())),
             Error::NotConnected => (
                 "not_connected",
                 Some("Connect to a detected keyboard first."),
@@ -149,5 +144,20 @@ impl IpcError {
             message: message.into(),
             hint: None,
         }
+    }
+}
+
+fn permission_denied_hint() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "Grant Input Monitoring permission to Rainy 75 RT Configurator in System Settings > Privacy & Security, then restart the app."
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "Close any browser tab or vendor driver holding exclusive HID access to the Rainy 75 RT, then try again."
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "Install the Linux udev rule (99-rainy75rt.rules with TAG+=\"uaccess\" or GROUP=\"plugdev\") for 36b0:352f, reload udev, and replug USB."
     }
 }

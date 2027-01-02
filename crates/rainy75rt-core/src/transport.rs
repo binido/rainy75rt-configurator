@@ -156,22 +156,46 @@ impl Drop for HidapiTransport {
 }
 
 fn classify_open_error(err: HidError) -> Error {
-    let msg = err.to_string();
+    classify_open_error_message(&err.to_string())
+}
+
+pub(crate) fn classify_open_error_message(msg: &str) -> Error {
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("permission") || lower.contains("access") || lower.contains("eacces") {
-        Error::PermissionDenied(msg)
-    } else if lower.contains("no such") || lower.contains("not found") {
+    if lower.contains("permission")
+        || lower.contains("not permitted")
+        || lower.contains("notpermitted")
+        || lower.contains("access")
+        || lower.contains("eacces")
+        || lower.contains("eperm")
+        || lower.contains("sharing violation")
+        || lower.contains("another process")
+        || lower.contains("exclusive")
+    {
+        Error::PermissionDenied(msg.to_owned())
+    } else if lower.contains("no such")
+        || lower.contains("not found")
+        || lower.contains("cannot find the file")
+    {
         Error::DeviceNotFound
     } else {
-        Error::Transport(msg)
+        Error::Transport(msg.to_owned())
     }
 }
 
 fn classify_io_error(err: HidError) -> TransportError {
-    let msg = err.to_string();
+    classify_io_error_message(&err.to_string())
+}
+
+pub(crate) fn classify_io_error_message(msg: &str) -> TransportError {
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("permission") || lower.contains("access denied") {
-        TransportError::PermissionDenied(msg)
+    if lower.contains("permission")
+        || lower.contains("not permitted")
+        || lower.contains("notpermitted")
+        || lower.contains("access denied")
+        || lower.contains("access is denied")
+        || lower.contains("eperm")
+    {
+        TransportError::PermissionDenied(msg.to_owned())
     } else if lower.contains("no such device")
         || lower.contains("disconnected")
         || lower.contains("input/output error")
@@ -181,9 +205,15 @@ fn classify_io_error(err: HidError) -> TransportError {
         || lower.contains("epipe")
         || lower.contains("removed")
         || lower.contains("not connected")
+        || lower.contains("not attached")
+        || lower.contains("notattached")
+        || lower.contains("not functioning")
+        || lower.contains("cannot find the file")
+        || lower.contains("unplugged")
+        || lower.contains("0x0000048f")
     {
-        TransportError::Disconnected(msg)
+        TransportError::Disconnected(msg.to_owned())
     } else {
-        TransportError::Io(msg)
+        TransportError::Io(msg.to_owned())
     }
 }

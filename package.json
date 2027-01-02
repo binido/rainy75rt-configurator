@@ -9,6 +9,7 @@
     "start": "tauri dev",
     "build": "vite build",
     "build:desktop": "tauri build --no-bundle",
+    "build:bundle": "tauri build",
     "check": "pnpm i18n && svelte-check --tsconfig ./tsconfig.json && cargo check --workspace",
     "format": "prettier --write . && cargo fmt --all",
     "format:check": "prettier --check . && cargo fmt --all --check",
