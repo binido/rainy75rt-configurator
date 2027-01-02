@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { Button } from "$lib/components/ui/button";
+
   import { Check, Copy, X } from "@lucide/svelte";
   import { m } from "../../paraglide/messages.js";
 
@@ -67,48 +70,50 @@
     }
   }
 
-  function handleKeydown(event: { key: string }) {
-    if (event.key === "Escape") {
-      onClose();
-    }
-  }
+  let dialog: globalThis.HTMLDialogElement;
+  onMount(() => dialog.showModal());
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-<div class="fixed inset-0 z-40 flex justify-end">
+<dialog
+  bind:this={dialog}
+  onclose={onClose}
+  aria-label={mode === "changelog"
+    ? m.drawer_changelog_title()
+    : m.drawer_help_title()}
+  class="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-transparent backdrop:bg-black/40 open:flex open:justify-end"
+>
   <button
     type="button"
     tabindex="-1"
     aria-label={m.action_close()}
-    class="fixed inset-0 bg-black/40"
-    onclick={onClose}
+    class="fixed inset-0"
+    onclick={() => dialog.close()}
   ></button>
   <aside
     aria-label={mode === "changelog"
       ? m.drawer_changelog_title()
       : m.drawer_help_title()}
-    class="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-card text-card-foreground shadow-lg"
+    class="relative z-10 flex h-full w-full max-w-md flex-col rounded-l-[28px] bg-card text-card-foreground shadow-lg"
   >
     <div
       class="flex items-center justify-between border-b border-border px-5 py-3.5"
     >
-      <h2 class="text-sm font-semibold">
+      <h2 class="text-lg font-medium">
         {mode === "changelog"
           ? m.drawer_changelog_title()
           : m.drawer_help_title()}
       </h2>
-      <button
-        type="button"
-        class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon"
         aria-label={m.action_close()}
-        onclick={onClose}
+        onclick={() => dialog.close()}
       >
         <X class="size-4" />
-      </button>
+      </Button>
     </div>
 
-    <div class="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
+    <div class="flex-1 space-y-5 overflow-y-auto p-6 text-sm">
       {#if mode === "changelog"}
         <div
           class="flex items-baseline justify-between border-b border-border pb-3"
@@ -149,11 +154,7 @@
         <section class="space-y-2 border-t border-border pt-4">
           <div class="flex items-center justify-between gap-2">
             <h3 class="font-semibold text-foreground">{m.help_udev_title()}</h3>
-            <button
-              type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 font-medium hover:bg-accent"
-              onclick={handleCopyUdev}
-            >
+            <Button variant="outline" size="sm" onclick={handleCopyUdev}>
               {#if copied}
                 <Check
                   class="size-3.5 text-emerald-600 dark:text-emerald-400"
@@ -163,7 +164,7 @@
                 <Copy class="size-3.5" />
                 <span>{m.action_copy()}</span>
               {/if}
-            </button>
+            </Button>
           </div>
           <p class="text-muted-foreground">{m.help_udev_hint()}</p>
           <pre
@@ -179,4 +180,4 @@
       {/if}
     </div>
   </aside>
-</div>
+</dialog>

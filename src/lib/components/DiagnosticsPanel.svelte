@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Button } from "$lib/components/ui/button";
+
   import { m } from "../../paraglide/messages.js";
   import { formatUmAsMm } from "$lib/format.js";
   import {
@@ -137,42 +139,33 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex gap-1.5 text-xs">
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "tester"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "tester"}
           onclick={() => switchSubTab("tester")}
         >
           {m.diag_subtab_tester()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "switches"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        </Button>
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "switches"}
           onclick={() => switchSubTab("switches")}
         >
           {m.diag_subtab_switches()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "calibration"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        </Button>
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "calibration"}
           onclick={() => switchSubTab("calibration")}
         >
           {m.diag_subtab_calibration()}
-        </button>
+        </Button>
       </div>
 
       {#if subTab === "tester"}
@@ -181,22 +174,13 @@
             {m.tester_frames_label()}: {telemetryFrames}
           </span>
           {#if testerRunning}
-            <button
-              type="button"
-              class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 font-medium text-destructive hover:bg-destructive/20"
-              onclick={onStopTester}
-            >
+            <Button variant="destructive" size="sm" onclick={onStopTester}>
               {m.tester_stop()}
-            </button>
+            </Button>
           {:else}
-            <button
-              type="button"
-              class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              disabled={busy}
-              onclick={onStartTester}
-            >
+            <Button disabled={busy} onclick={onStartTester}>
               {m.tester_start()}
-            </button>
+            </Button>
           {/if}
         </div>
       {/if}
@@ -263,48 +247,44 @@
           {m.drag_select_hint()}
         </p>
         <div class="flex flex-wrap gap-1.5 text-xs">
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (selectedSwitchKeys = keys.map((k) => k.index))}
           >
             {m.select_all()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (selectedSwitchKeys = [...FAST_SELECT_WASD])}
           >
             {m.select_wasd()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (selectedSwitchKeys = [...FAST_SELECT_NUMBERS])}
           >
             {m.select_numbers()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (selectedSwitchKeys = [...FAST_SELECT_ALPHAS])}
           >
             {m.select_alphas()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-            onclick={invertSwitchKeys}
-          >
+          </Button>
+          <Button variant="outline" size="sm" onclick={invertSwitchKeys}>
             {m.select_invert()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (selectedSwitchKeys = [])}
           >
             {m.select_none()}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -327,21 +307,20 @@
         >
           <span>{m.switches_warning()}</span>
           <div class="flex gap-2">
-            <button
-              type="button"
-              class="rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground"
+            <Button
+              size="sm"
               disabled={busy}
               onclick={() => handleApplySwitch(true)}
             >
               {m.switches_confirm_apply()}
-            </button>
-            <button
-              type="button"
-              class="rounded border border-border bg-background px-2.5 py-1"
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onclick={() => (pendingSwitchConfirm = false)}
             >
               {m.action_cancel()}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -350,8 +329,9 @@
         class="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4"
       >
         {#each switchPresets as preset (preset.rawId)}
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
             class={`flex items-center justify-between rounded-md border p-2.5 text-left ${
               chosenSwitchRaw === preset.rawId
                 ? "border-primary bg-primary/10 ring-1 ring-primary"
@@ -369,7 +349,7 @@
             <span class="font-mono text-muted-foreground">
               {formatUmAsMm(preset.travelUm)}
             </span>
-          </button>
+          </Button>
         {/each}
       </div>
 
@@ -378,14 +358,12 @@
           {m.per_key_selected_count()}:
           <strong class="text-foreground">{selectedSwitchKeys.length}</strong>
         </span>
-        <button
-          type="button"
-          class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        <Button
           disabled={busy || selectedSwitchKeys.length === 0}
           onclick={() => handleApplySwitch(false)}
         >
           {m.switches_apply()}
-        </button>
+        </Button>
       </div>
     {:else}
       <div class="mt-4 space-y-4 text-xs">
@@ -405,31 +383,24 @@
                     {calibrationProgress?.calibratedCount ?? 0} / 81
                   </strong>
                 </span>
-                <button
-                  type="button"
-                  class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                <Button
                   disabled={busy || !calibrationProgress?.canFinish}
                   onclick={() => onFinishCalibration(saveManualCalibToFlash)}
                 >
                   {m.calib_manual_finish()}
-                </button>
-                <button
-                  type="button"
-                  class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
                   disabled={busy}
                   onclick={onCancelCalibration}
                 >
                   {m.calib_manual_cancel()}
-                </button>
+                </Button>
               {:else}
-                <button
-                  type="button"
-                  class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                  disabled={busy}
-                  onclick={onStartCalibration}
-                >
+                <Button disabled={busy} onclick={onStartCalibration}>
                   {m.calib_manual_start()}
-                </button>
+                </Button>
               {/if}
             </div>
           </div>
@@ -439,7 +410,6 @@
               type="checkbox"
               bind:checked={saveManualCalibToFlash}
               disabled={busy}
-              class="size-3.5"
             />
             <span>{m.calib_manual_save_flash()}</span>
           </label>
@@ -499,14 +469,14 @@
                 {m.calib_manual_applied()} ({lastCalibrationResult.updatedKeys
                   .length} keys)
               </span>
-              <button
-                type="button"
-                class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={busy}
                 onclick={onUndoCalibration}
               >
                 {m.calib_manual_undo()}
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -526,7 +496,6 @@
                   e.currentTarget.checked,
                   saveAutoCalibImmediately,
                 )}
-              class="size-4"
             />
           </div>
           <label class="mt-2 flex items-center gap-2 text-muted-foreground">
@@ -534,7 +503,6 @@
               type="checkbox"
               bind:checked={saveAutoCalibImmediately}
               disabled={calibrationRunning}
-              class="size-3.5"
             />
             <span>{m.calib_auto_save()}</span>
           </label>
@@ -546,13 +514,13 @@
         </div>
 
         <div>
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-3 py-1.5 font-medium hover:bg-accent"
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (showCalibTable = !showCalibTable)}
           >
             {showCalibTable ? m.calib_hide_table() : m.calib_show_table()}
-          </button>
+          </Button>
 
           {#if showCalibTable}
             <div

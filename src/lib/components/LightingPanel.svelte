@@ -1,4 +1,8 @@
 <script lang="ts">
+  import Select from "$lib/components/ui/select.svelte";
+  import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+
   import { m } from "../../paraglide/messages.js";
   import { formatSleepTimeout } from "$lib/format.js";
   import {
@@ -6,9 +10,8 @@
     FAST_SELECT_NUMBERS,
     FAST_SELECT_WASD,
     SLEEP_TIMEOUT_OPTIONS,
-    hexToRgb,
-    rgbToHex,
   } from "$lib/layout.js";
+  import ColorPicker from "./ColorPicker.svelte";
   import KeyboardGrid from "./KeyboardGrid.svelte";
   import type {
     DynamicEffectPreset,
@@ -107,13 +110,6 @@
       .filter((idx) => !current.has(idx));
   }
 
-  function handleColorHex(value: string) {
-    const parsed = hexToRgb(value);
-    if (parsed) {
-      perKeyColor = parsed;
-    }
-  }
-
   function clampByte(n: number): number {
     if (!Number.isFinite(n)) return 0;
     return Math.max(0, Math.min(255, Math.round(n)));
@@ -135,17 +131,134 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">{m.section_lighting()}</h2>
-      <button
-        type="button"
-        class="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-        disabled={busy}
-        onclick={() => handleApplyGlobal(false)}
+      <h2 class="text-lg font-medium">{m.section_per_key_lighting()}</h2>
+      <div class="flex flex-wrap gap-1.5 text-xs">
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={() => (selectedIndices = keys.map((k) => k.index))}
+        >
+          {m.select_all()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={() => (selectedIndices = [...FAST_SELECT_WASD])}
+        >
+          {m.select_wasd()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={() => (selectedIndices = [...FAST_SELECT_NUMBERS])}
+        >
+          {m.select_numbers()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={() => (selectedIndices = [...FAST_SELECT_ALPHAS])}
+        >
+          {m.select_alphas()}
+        </Button>
+        <Button variant="outline" size="sm" onclick={invertSelection}>
+          {m.select_invert()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={() => (selectedIndices = [])}
+        >
+          {m.select_none()}
+        </Button>
+      </div>
+    </div>
+
+    <p class="mt-1.5 text-xs text-muted-foreground">{m.drag_select_hint()}</p>
+
+    <div class="mt-3">
+      <KeyboardGrid
+        {keys}
+        mode="lighting"
+        perKeyRgb={lighting.perKey}
+        {selectedIndices}
+        onSelect={toggleKeySelection}
+        onSelectMany={(indices) => (selectedIndices = indices)}
+      />
+    </div>
+
+    <div class="@container mt-4">
+      <div
+        class="flex flex-col gap-3 @min-[55rem]:flex-row @min-[55rem]:items-center @min-[55rem]:justify-between"
       >
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex rounded-full bg-muted p-1">
+            {#each ["dynamic", "static"] as const as mode (mode)}
+              <Button
+                size="sm"
+                variant="ghost"
+                class="px-4 aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+                aria-pressed={perKeyMode === mode}
+                onclick={() => (perKeyMode = mode)}
+              >
+                {mode === "dynamic"
+                  ? m.per_key_mode_dynamic()
+                  : m.per_key_mode_static()}
+              </Button>
+            {/each}
+          </div>
+
+          <div class="flex h-10 items-center rounded-full bg-muted pr-1">
+            <ColorPicker bind:value={perKeyColor} />
+            {#each ["r", "g", "b"] as const as channel (channel)}
+              <label
+                class="flex items-center gap-1 border-l border-border px-2"
+              >
+                <span class="text-xs font-medium text-muted-foreground">
+                  {channel.toUpperCase()}
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  max="255"
+                  value={perKeyColor[channel]}
+                  oninput={(e) =>
+                    (perKeyColor[channel] = clampByte(
+                      Number(e.currentTarget.value),
+                    ))}
+                  class="h-7 w-9 [appearance:textfield] rounded-sm border-0 px-0 text-center tabular-nums hover:bg-card focus:bg-card [&::-webkit-inner-spin-button]:appearance-none"
+                />
+              </label>
+            {/each}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-4">
+          <span class="text-xs text-muted-foreground" aria-live="polite">
+            {m.per_key_selected_count()}:
+            <strong class="font-medium text-foreground tabular-nums">
+              {selectedIndices.length}
+            </strong>
+          </span>
+          <Button
+            disabled={busy || selectedIndices.length === 0}
+            onclick={handleApplyPerKey}
+          >
+            {m.per_key_apply()}
+          </Button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="surface">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-lg font-medium">{m.section_lighting()}</h2>
+      <Button disabled={busy} onclick={() => handleApplyGlobal(false)}>
         {m.action_apply()}
-      </button>
+      </Button>
     </div>
 
     {#if pendingHighBrightness}
@@ -155,20 +268,16 @@
       >
         <span>{m.brightness_warning()}</span>
         <div class="flex gap-2">
-          <button
-            type="button"
-            class="rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground"
-            onclick={() => handleApplyGlobal(true)}
-          >
+          <Button size="sm" onclick={() => handleApplyGlobal(true)}>
             {m.action_confirm_high_brightness()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2.5 py-1"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (pendingHighBrightness = false)}
           >
             {m.action_cancel()}
-          </button>
+          </Button>
         </div>
       </div>
     {/if}
@@ -177,23 +286,21 @@
       <div class="space-y-3 text-xs">
         <label class="flex items-center justify-between gap-2">
           <span class="font-medium">{m.label_backlight()}</span>
-          <input type="checkbox" bind:checked={enabled} class="size-4" />
+          <input type="checkbox" bind:checked={enabled} />
         </label>
 
-        <label class="block space-y-1">
+        <div class="flex flex-col gap-2">
           <span class="text-muted-foreground">{m.label_effect()}</span>
-          <select
-            bind:value={effectOptionId}
-            class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs"
-          >
-            {#each effects as preset (preset.optionId)}
-              <option value={preset.optionId}>
-                #{preset.optionId}
-                {preset.name}
-              </option>
-            {/each}
-          </select>
-        </label>
+          <Select
+            label={m.label_effect()}
+            value={effectOptionId}
+            onchange={(next) => (effectOptionId = next)}
+            options={effects.map((preset) => ({
+              value: preset.optionId,
+              label: `#${preset.optionId} ${preset.name}`,
+            }))}
+          />
+        </div>
 
         <label class="block space-y-1">
           <span class="flex justify-between">
@@ -259,198 +366,34 @@
       <div class="space-y-3 text-xs">
         <label class="flex items-center justify-between gap-2">
           <span>{m.label_caps_indicator()}</span>
-          <input type="checkbox" bind:checked={capsIndicator} class="size-4" />
+          <input type="checkbox" bind:checked={capsIndicator} />
         </label>
         <label class="flex items-center justify-between gap-2">
           <span>{m.label_fn_indicator()}</span>
-          <input type="checkbox" bind:checked={fnIndicator} class="size-4" />
+          <input type="checkbox" bind:checked={fnIndicator} />
         </label>
         <label class="flex items-center justify-between gap-2">
           <span>{m.label_win_indicator()}</span>
-          <input
-            type="checkbox"
-            bind:checked={winLockIndicator}
-            class="size-4"
-          />
+          <input type="checkbox" bind:checked={winLockIndicator} />
         </label>
         <label class="flex items-center justify-between gap-2">
           <span>{m.label_tactile_light()}</span>
-          <input type="checkbox" bind:checked={tactileLight} class="size-4" />
+          <input type="checkbox" bind:checked={tactileLight} />
         </label>
 
-        <label class="block space-y-1 pt-2">
+        <div class="flex flex-col gap-2 pt-2">
           <span class="text-muted-foreground">{m.label_sleep_timeout()}</span>
-          <select
-            bind:value={sleepTimeoutSecs}
-            class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs"
-          >
-            {#each SLEEP_TIMEOUT_OPTIONS as secs (secs)}
-              <option value={secs}>
-                {formatSleepTimeout(secs, m.value_never())}
-              </option>
-            {/each}
-          </select>
-        </label>
-      </div>
-    </div>
-  </section>
-
-  <section class="rounded-lg border border-border bg-card p-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">{m.section_per_key_lighting()}</h2>
-      <div class="flex flex-wrap gap-1.5 text-xs">
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={() => (selectedIndices = keys.map((k) => k.index))}
-        >
-          {m.select_all()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={() => (selectedIndices = [...FAST_SELECT_WASD])}
-        >
-          {m.select_wasd()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={() => (selectedIndices = [...FAST_SELECT_NUMBERS])}
-        >
-          {m.select_numbers()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={() => (selectedIndices = [...FAST_SELECT_ALPHAS])}
-        >
-          {m.select_alphas()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={invertSelection}
-        >
-          {m.select_invert()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={() => (selectedIndices = [])}
-        >
-          {m.select_none()}
-        </button>
-      </div>
-    </div>
-
-    <p class="mt-1.5 text-xs text-muted-foreground">{m.drag_select_hint()}</p>
-
-    <div class="mt-3">
-      <KeyboardGrid
-        {keys}
-        mode="lighting"
-        perKeyRgb={lighting.perKey}
-        {selectedIndices}
-        onSelect={toggleKeySelection}
-        onSelectMany={(indices) => (selectedIndices = indices)}
-      />
-    </div>
-
-    <div class="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-      <div class="flex flex-wrap items-center gap-3">
-        <span class="text-muted-foreground">
-          {m.per_key_selected_count()}:
-          <strong class="text-foreground">{selectedIndices.length}</strong>
-        </span>
-
-        <div class="flex gap-1">
-          <button
-            type="button"
-            class={`rounded border px-2.5 py-1 font-medium ${
-              perKeyMode === "dynamic"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent"
-            }`}
-            onclick={() => (perKeyMode = "dynamic")}
-          >
-            {m.per_key_mode_dynamic()}
-          </button>
-          <button
-            type="button"
-            class={`rounded border px-2.5 py-1 font-medium ${
-              perKeyMode === "static"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent"
-            }`}
-            onclick={() => (perKeyMode = "static")}
-          >
-            {m.per_key_mode_static()}
-          </button>
+          <Select
+            label={m.label_sleep_timeout()}
+            value={sleepTimeoutSecs}
+            onchange={(next) => (sleepTimeoutSecs = next)}
+            options={SLEEP_TIMEOUT_OPTIONS.map((secs) => ({
+              value: secs,
+              label: formatSleepTimeout(secs, m.value_never()),
+            }))}
+          />
         </div>
-
-        <input
-          type="color"
-          value={rgbToHex(perKeyColor)}
-          oninput={(e) => handleColorHex(e.currentTarget.value)}
-          class="h-7 w-10 cursor-pointer rounded border border-border bg-background p-0.5"
-        />
-
-        <label class="flex items-center gap-1 font-mono">
-          R
-          <input
-            type="number"
-            min="0"
-            max="255"
-            value={perKeyColor.r}
-            oninput={(e) =>
-              (perKeyColor = {
-                ...perKeyColor,
-                r: clampByte(Number(e.currentTarget.value)),
-              })}
-            class="w-14 rounded border border-input bg-background px-1.5 py-1"
-          />
-        </label>
-        <label class="flex items-center gap-1 font-mono">
-          G
-          <input
-            type="number"
-            min="0"
-            max="255"
-            value={perKeyColor.g}
-            oninput={(e) =>
-              (perKeyColor = {
-                ...perKeyColor,
-                g: clampByte(Number(e.currentTarget.value)),
-              })}
-            class="w-14 rounded border border-input bg-background px-1.5 py-1"
-          />
-        </label>
-        <label class="flex items-center gap-1 font-mono">
-          B
-          <input
-            type="number"
-            min="0"
-            max="255"
-            value={perKeyColor.b}
-            oninput={(e) =>
-              (perKeyColor = {
-                ...perKeyColor,
-                b: clampByte(Number(e.currentTarget.value)),
-              })}
-            class="w-14 rounded border border-input bg-background px-1.5 py-1"
-          />
-        </label>
       </div>
-
-      <button
-        type="button"
-        class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-        disabled={busy || selectedIndices.length === 0}
-        onclick={handleApplyPerKey}
-      >
-        {m.per_key_apply()}
-      </button>
     </div>
   </section>
 </div>

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { Button, buttonVariants } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+
   import { m } from "../../paraglide/messages.js";
   import {
     detectBackupSections,
@@ -137,8 +140,8 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
-    <h2 class="text-sm font-semibold">{m.section_profiles()}</h2>
+  <section class="surface">
+    <h2 class="text-lg font-medium">{m.section_profiles()}</h2>
     <p class="mt-1 text-xs text-muted-foreground">{m.profiles_hint()}</p>
 
     {#if pendingSwitchTarget !== null}
@@ -148,29 +151,24 @@
       >
         <span>{m.profile_unsaved_warning()}</span>
         <div class="flex flex-wrap gap-2">
-          <button
-            type="button"
-            class="rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground"
-            disabled={busy}
-            onclick={() => confirmSwitch(true)}
-          >
+          <Button size="sm" disabled={busy} onclick={() => confirmSwitch(true)}>
             {m.profile_save_and_switch()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={() => confirmSwitch(false)}
           >
             {m.profile_discard_and_switch()}
-          </button>
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2.5 py-1"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onclick={() => (pendingSwitchTarget = null)}
           >
             {m.action_cancel()}
-          </button>
+          </Button>
         </div>
       </div>
     {/if}
@@ -186,9 +184,9 @@
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-mono font-semibold">#{slot.index + 1}</span>
-            <input
+            <Input
               type="text"
-              maxlength="10"
+              maxlength={10}
               value={draftNames[slot.index] ?? slot.name}
               placeholder={m.profile_name_placeholder()}
               oninput={(e) => {
@@ -196,11 +194,11 @@
                 next[slot.index] = e.currentTarget.value;
                 draftNames = next;
               }}
-              class="w-36 rounded border border-input bg-background px-2 py-1 text-xs"
+              class="w-36"
             />
-            <button
-              type="button"
-              class="rounded border border-border bg-background px-2 py-1 font-medium hover:bg-accent disabled:opacity-50"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy ||
                 !(draftNames[slot.index] ?? "").trim() ||
                 (draftNames[slot.index] ?? "").trim() === slot.name}
@@ -211,7 +209,7 @@
                 )}
             >
               {m.profile_rename()}
-            </button>
+            </Button>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
@@ -223,7 +221,6 @@
                   disabled={busy || slot.active}
                   onchange={(e) =>
                     onToggleProfileEnabled(slot.index, e.currentTarget.checked)}
-                  class="size-3.5"
                 />
                 <span>
                   {slot.enabled ? m.profile_enabled() : m.profile_disabled()}
@@ -240,14 +237,13 @@
                 {m.profile_active()}
               </span>
             {:else}
-              <button
-                type="button"
-                class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              <Button
+                size="sm"
                 disabled={busy || !slot.enabled}
                 onclick={() => requestSwitch(slot.index)}
               >
                 {m.profile_switch()}
-              </button>
+              </Button>
             {/if}
           </div>
         </div>
@@ -256,68 +252,56 @@
   </section>
 
   <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-    <section class="rounded-lg border border-border bg-card p-4 text-xs">
-      <h2 class="text-sm font-semibold">{m.io_export_title()}</h2>
+    <section class="surface text-xs">
+      <h2 class="text-lg font-medium">{m.io_export_title()}</h2>
       <p class="mt-1 text-muted-foreground">{m.io_export_hint()}</p>
 
       <div class="mt-3 space-y-2">
         <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={exportScope.keymap}
-            class="size-4"
-          />
+          <input type="checkbox" bind:checked={exportScope.keymap} />
           <span>{m.io_sec_keymap()}</span>
         </label>
         <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={exportScope.lighting}
-            class="size-4"
-          />
+          <input type="checkbox" bind:checked={exportScope.lighting} />
           <span>{m.io_sec_lighting()}</span>
         </label>
         <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={exportScope.performance}
-            class="size-4"
-          />
+          <input type="checkbox" bind:checked={exportScope.performance} />
           <span>{m.io_sec_performance()}</span>
         </label>
         <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={exportScope.advanced}
-            class="size-4"
-          />
+          <input type="checkbox" bind:checked={exportScope.advanced} />
           <span>{m.io_sec_advanced()}</span>
         </label>
       </div>
 
-      <button
-        type="button"
-        class="mt-4 rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+      <Button
+        class="mt-4"
         disabled={busy || exportEmpty}
         onclick={() => onExportSections({ ...exportScope })}
       >
         {m.io_export_button()}
-      </button>
+      </Button>
     </section>
 
-    <section class="rounded-lg border border-border bg-card p-4 text-xs">
-      <h2 class="text-sm font-semibold">{m.io_import_title()}</h2>
+    <section class="surface text-xs">
+      <h2 class="text-lg font-medium">{m.io_import_title()}</h2>
       <p class="mt-1 text-muted-foreground">{m.io_import_hint()}</p>
 
       <div class="mt-3">
         <label
-          class="inline-flex cursor-pointer items-center rounded-md border border-border bg-background px-3 py-1.5 font-medium hover:bg-accent"
+          class={buttonVariants({
+            variant: "outline",
+            size: "sm",
+            class:
+              "cursor-pointer focus-within:ring-2 focus-within:ring-ring has-disabled:opacity-50",
+          })}
         >
           {m.io_choose_file()}
           <input
             type="file"
             accept="application/json,.json"
-            class="hidden"
+            class="sr-only"
             disabled={busy}
             onchange={handleChooseImportFile}
           />
@@ -345,11 +329,7 @@
             >
               <div>{m.io_firmware_mismatch()}</div>
               <label class="mt-1.5 flex items-center gap-2 text-foreground">
-                <input
-                  type="checkbox"
-                  bind:checked={allowFirmwareMismatch}
-                  class="size-3.5"
-                />
+                <input type="checkbox" bind:checked={allowFirmwareMismatch} />
                 <span>{m.io_allow_fw_mismatch()}</span>
               </label>
             </div>
@@ -358,65 +338,43 @@
           <div class="space-y-1.5">
             {#if stagedAvailable.keymap}
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={importScope.keymap}
-                  class="size-3.5"
-                />
+                <input type="checkbox" bind:checked={importScope.keymap} />
                 <span>{m.io_sec_keymap()}</span>
               </label>
             {/if}
             {#if stagedAvailable.lighting}
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={importScope.lighting}
-                  class="size-3.5"
-                />
+                <input type="checkbox" bind:checked={importScope.lighting} />
                 <span>{m.io_sec_lighting()}</span>
               </label>
             {/if}
             {#if stagedAvailable.performance}
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={importScope.performance}
-                  class="size-3.5"
-                />
+                <input type="checkbox" bind:checked={importScope.performance} />
                 <span>{m.io_sec_performance()}</span>
               </label>
             {/if}
             {#if stagedAvailable.advanced}
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={importScope.advanced}
-                  class="size-3.5"
-                />
+                <input type="checkbox" bind:checked={importScope.advanced} />
                 <span>{m.io_sec_advanced()}</span>
               </label>
             {/if}
           </div>
 
           <label class="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              bind:checked={saveAfterImport}
-              class="size-3.5"
-            />
+            <input type="checkbox" bind:checked={saveAfterImport} />
             <span>{m.io_save_after_import()}</span>
           </label>
 
-          <button
-            type="button"
-            class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          <Button
             disabled={busy ||
               importEmpty ||
               (firmwareMismatch && !allowFirmwareMismatch)}
             onclick={handleApplyImport}
           >
             {m.io_import_apply()}
-          </button>
+          </Button>
         </div>
       {/if}
 
@@ -426,23 +384,18 @@
         >
           <span>{m.io_undo_banner()}</span>
           <div class="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              class="rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50"
-              disabled={busy}
-              onclick={onUndoImport}
-            >
+            <Button size="sm" disabled={busy} onclick={onUndoImport}>
               {m.io_undo_button()}
-            </button>
-            <button
-              type="button"
-              class="rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onclick={() =>
                 preImportBackup &&
                 downloadBackupJson(preImportBackup, "rainy75rt-pre-import")}
             >
               {m.io_download_pre_backup()}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}

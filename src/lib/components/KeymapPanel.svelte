@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+
   import { m } from "../../paraglide/messages.js";
   import KeyboardGrid from "./KeyboardGrid.svelte";
   import type {
@@ -59,31 +62,25 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 text-xs font-medium ${
-            layer === "main"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={layer === "main"}
           onclick={() => (layer = "main")}
         >
           {m.layer_main()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 text-xs font-medium ${
-            layer === "fn"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        </Button>
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={layer === "fn"}
           onclick={() => (layer = "fn")}
         >
           {m.layer_fn()}
-        </button>
+        </Button>
       </div>
 
       {#if selectedEntry}
@@ -94,14 +91,14 @@
               ? `${selectedEntry.mainLabel} (${selectedEntry.mainCode})`
               : `${selectedEntry.fnLabel} (${selectedEntry.fnCode})`}
           </span>
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy || selectedIsLocked}
             onclick={() => handleClear(selectedEntry.index)}
           >
             {m.action_clear_key()}
-          </button>
+          </Button>
         </div>
       {/if}
     </div>
@@ -120,7 +117,7 @@
     </div>
   </section>
 
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     {#if selectedEntry === null}
       <p class="text-sm text-muted-foreground">{m.keymap_select_prompt()}</p>
     {:else if selectedIsLocked}
@@ -129,28 +126,26 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap gap-1.5">
           {#each categories as cat (cat.id)}
-            <button
-              type="button"
-              class={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                activeCategory === cat.id && !search.trim()
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-background hover:bg-accent"
-              }`}
+            <Button
+              size="sm"
+              variant="chip"
+              aria-pressed={activeCategory === cat.id && !search.trim()}
               onclick={() => {
                 activeCategory = cat.id;
                 search = "";
               }}
             >
               {cat.label}
-            </button>
+            </Button>
           {/each}
         </div>
 
-        <input
+        <Input
           type="text"
           bind:value={search}
           placeholder={m.keymap_search_placeholder()}
-          class="w-48 rounded-md border border-input bg-background px-2.5 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+          aria-label={m.keymap_search_placeholder()}
+          class="w-48 rounded-full border-transparent bg-muted px-4"
         />
       </div>
 
@@ -158,15 +153,16 @@
         class="mt-3 grid max-h-60 grid-cols-4 gap-1.5 overflow-y-auto sm:grid-cols-6 md:grid-cols-8"
       >
         {#each filteredKeycodes as item (item.code)}
-          <button
-            type="button"
-            class="rounded border border-border bg-background px-2 py-1.5 font-mono text-xs hover:border-primary hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="secondary"
+            size="sm"
+            class="rounded-md font-mono"
             disabled={busy}
             onclick={() => onRemap(layer, selectedEntry.index, item.code)}
             title={`Code ${item.code}`}
           >
             {item.label}
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}

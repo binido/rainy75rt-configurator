@@ -320,26 +320,27 @@
   bind:this={deckEl}
   role="application"
   aria-label="Rainy 75 RT keyboard layout"
-  class="relative overflow-x-auto rounded-xl border border-border bg-muted/70 p-3.5 select-none dark:bg-zinc-900/80"
+  class="relative overflow-x-auto rounded-[18px] bg-(--deck) p-2.5 select-none lg:p-4"
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
   onpointerup={handlePointerEnd}
   onpointercancel={handlePointerEnd}
 >
-  <div class="flex min-w-[740px] flex-col gap-1.5">
+  <div class="flex min-w-[690px] flex-col gap-1.5">
     {#each renderedRows as row, rowIdx (rowIdx)}
       <div class={`flex gap-1.5 ${rowIdx === 0 ? "mb-1" : ""}`}>
         {#each row as cell (cell.slot.index)}
           <button
             type="button"
             data-key-index={cell.slot.index}
+            aria-pressed={cell.isSelected}
             style={`flex: ${cell.slot.widthU} 1 0%;`}
-            class={`relative flex h-12 min-w-0 flex-col items-center justify-center overflow-hidden rounded-md border px-1 text-center shadow-[0_2px_0_0_rgba(0,0,0,0.08)] transition-colors dark:shadow-[0_2px_0_0_rgba(0,0,0,0.45)] ${
+            class={`relative flex h-11 min-w-0 flex-col items-center justify-center overflow-hidden rounded-[9px] border px-0.5 text-center shadow-[0_2px_0_var(--key-shadow)] transition-colors active:translate-y-px lg:h-12 ${
               cell.isSelected
-                ? "border-primary bg-primary/15 ring-2 ring-primary/70"
+                ? "border-primary bg-secondary text-secondary-foreground ring-1 ring-primary"
                 : cell.cal?.calibrated
                   ? "border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/20"
-                  : "border-border bg-card hover:border-foreground/30 hover:bg-accent"
+                  : "border-transparent bg-card hover:border-primary hover:bg-accent dark:bg-muted"
             } ${cell.isFixedFn ? "opacity-65" : ""}`}
             onclick={() => handleKeyClick(cell.slot.index)}
             oncontextmenu={(event) => handleContext(event, cell.slot.index)}
@@ -362,7 +363,7 @@
             {/if}
 
             <span
-              class="relative max-w-full truncate font-mono text-[11px] leading-tight font-medium"
+              class="relative max-w-full truncate text-[12px] leading-tight font-medium lg:text-[13px]"
             >
               {cell.entry ? keyLabel(cell.entry) : cell.slot.index}
             </span>
@@ -415,12 +416,6 @@
                 }`}
               >
                 {cell.cal.calibrated ? "OK" : cell.cal.currentAdc >> 4}
-              </span>
-            {:else}
-              <span
-                class="relative font-mono text-[9px] text-muted-foreground/70"
-              >
-                {cell.slot.index}
               </span>
             {/if}
           </button>

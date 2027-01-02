@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+
   import { m } from "../../paraglide/messages.js";
   import { formatUmAsMm } from "$lib/format.js";
   import KeyboardGrid from "./KeyboardGrid.svelte";
@@ -254,70 +257,61 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex gap-1.5 text-xs">
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "socd"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "socd"}
           onclick={() => handleSubTab("socd")}
         >
           {m.adv_subtab_socd()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "combo"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        </Button>
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "combo"}
           onclick={() => handleSubTab("combo")}
         >
           {m.adv_subtab_combo()}
-        </button>
-        <button
-          type="button"
-          class={`rounded-md border px-3 py-1.5 font-medium ${
-            subTab === "dks"
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background hover:bg-accent"
-          }`}
+        </Button>
+        <Button
+          size="sm"
+          variant="chip"
+          aria-pressed={subTab === "dks"}
           onclick={() => handleSubTab("dks")}
         >
           {m.adv_subtab_dks()}
-        </button>
+        </Button>
       </div>
 
       {#if subTab === "socd"}
         <div class="flex flex-wrap gap-1.5 text-xs">
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={() => onQuickSocd("ad")}
           >
             {m.socd_quick_ad()}
-          </button>
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={() => onQuickSocd("ws")}
           >
             {m.socd_quick_ws()}
-          </button>
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={onClearAllSocd}
           >
             {m.socd_clear_all()}
-          </button>
+          </Button>
         </div>
       {/if}
     </div>
@@ -341,7 +335,7 @@
     </div>
   </section>
 
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     {#if selectedEntry === null}
       <p class="text-sm text-muted-foreground">{m.adv_select_prompt()}</p>
     {:else}
@@ -360,23 +354,23 @@
           </div>
 
           {#if subTab === "socd"}
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy}
               onclick={() => onClearSocd(selectedEntry.index)}
             >
               {m.socd_clear_key()}
-            </button>
+            </Button>
           {:else}
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy}
               onclick={() => onClearAdvanced(selectedEntry.index)}
             >
               {m.adv_clear_binding()}
-            </button>
+            </Button>
           {/if}
         </div>
 
@@ -386,9 +380,10 @@
             <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {#each comboCodes as code, idx (idx)}
                 <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    class={`flex-1 rounded border px-2 py-1.5 font-mono ${
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    class={`flex-1 rounded-md border px-2 py-1.5 font-mono ${
                       activeComboSlot === idx
                         ? "border-primary bg-primary/15"
                         : "border-border bg-background"
@@ -396,10 +391,10 @@
                     onclick={() => (activeComboSlot = idx)}
                   >
                     {idx + 1}: {labelForCode(code)}
-                  </button>
-                  <button
-                    type="button"
-                    class="rounded border border-border px-1.5 py-1.5 hover:bg-accent"
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onclick={() => {
                       const next: [number, number, number, number] = [
                         ...comboCodes,
@@ -409,28 +404,19 @@
                     }}
                   >
                     ×
-                  </button>
+                  </Button>
                 </div>
               {/each}
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-3">
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={comboTriggerOriginal}
-                  class="size-4"
-                />
+                <input type="checkbox" bind:checked={comboTriggerOriginal} />
                 <span>{m.combo_trigger_original()}</span>
               </label>
-              <button
-                type="button"
-                class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                disabled={busy}
-                onclick={handleApplyCombo}
-              >
+              <Button disabled={busy} onclick={handleApplyCombo}>
                 {m.combo_apply()}
-              </button>
+              </Button>
             </div>
           </div>
         {:else if subTab === "dks"}
@@ -440,9 +426,10 @@
             <div class="space-y-2">
               {#each dksActions as act, actionIdx (actionIdx)}
                 <div class="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    class={`w-28 rounded border px-2 py-1 font-mono ${
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    class={`w-28 rounded-md border px-2 py-1 font-mono ${
                       activeDksAction === actionIdx
                         ? "border-primary bg-primary/15"
                         : "border-border bg-background"
@@ -450,10 +437,10 @@
                     onclick={() => (activeDksAction = actionIdx)}
                   >
                     #{actionIdx + 1}: {labelForCode(act.keycode)}
-                  </button>
-                  <button
-                    type="button"
-                    class="rounded border border-border px-1.5 py-1 hover:bg-accent"
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onclick={() => {
                       dksActions = dksActions.map((item, idx) =>
                         idx === actionIdx
@@ -471,12 +458,13 @@
                     }}
                   >
                     ×
-                  </button>
+                  </Button>
                   <div class="flex flex-1 gap-1.5">
                     {#each act.bands as band, bandIdx (bandIdx)}
-                      <button
-                        type="button"
-                        class={`flex-1 rounded border px-2 py-1 font-mono ${
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        class={`flex-1 rounded-md border px-2 py-1 font-mono ${
                           band === "off"
                             ? "border-border bg-background text-muted-foreground"
                             : band === "long"
@@ -486,7 +474,7 @@
                         onclick={() => cycleDksBand(actionIdx, bandIdx)}
                       >
                         Z{bandIdx + 1}: {bandLabel(band)}
-                      </button>
+                      </Button>
                     {/each}
                   </div>
                 </div>
@@ -534,53 +522,44 @@
             <div class="grid grid-cols-3 gap-3">
               <label class="block space-y-1">
                 <span class="text-muted-foreground">{m.dks_single_time()}</span>
-                <input
+                <Input
                   type="number"
                   min="1"
                   max="50"
                   bind:value={dksSingleTime}
-                  class="w-full rounded border border-input bg-background px-2 py-1 font-mono"
+                  class="font-mono"
                 />
               </label>
               <label class="block space-y-1">
                 <span class="text-muted-foreground">{m.dks_delay_time()}</span>
-                <input
+                <Input
                   type="number"
                   min="0"
                   max="10"
                   bind:value={dksDelayTime}
-                  class="w-full rounded border border-input bg-background px-2 py-1 font-mono"
+                  class="font-mono"
                 />
               </label>
               <label class="block space-y-1">
                 <span class="text-muted-foreground">{m.dks_random_time()}</span>
-                <input
+                <Input
                   type="number"
                   min="0"
                   max="10"
                   bind:value={dksRandomTime}
-                  class="w-full rounded border border-input bg-background px-2 py-1 font-mono"
+                  class="font-mono"
                 />
               </label>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-3">
               <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  bind:checked={dksTriggerOriginal}
-                  class="size-4"
-                />
+                <input type="checkbox" bind:checked={dksTriggerOriginal} />
                 <span>{m.combo_trigger_original()}</span>
               </label>
-              <button
-                type="button"
-                class="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                disabled={busy}
-                onclick={handleApplyDks}
-              >
+              <Button disabled={busy} onclick={handleApplyDks}>
                 {m.dks_apply()}
-              </button>
+              </Button>
             </div>
           </div>
         {/if}
@@ -589,28 +568,26 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap gap-1.5">
               {#each categories as cat (cat.id)}
-                <button
-                  type="button"
-                  class={`rounded-md border px-2.5 py-1 font-medium ${
-                    activeCategory === cat.id && !search.trim()
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background hover:bg-accent"
-                  }`}
+                <Button
+                  size="sm"
+                  variant="chip"
+                  aria-pressed={activeCategory === cat.id && !search.trim()}
                   onclick={() => {
                     activeCategory = cat.id;
                     search = "";
                   }}
                 >
                   {cat.label}
-                </button>
+                </Button>
               {/each}
             </div>
 
-            <input
+            <Input
               type="text"
               bind:value={search}
               placeholder={m.keymap_search_placeholder()}
-              class="w-48 rounded-md border border-input bg-background px-2.5 py-1 outline-none focus:ring-1 focus:ring-ring"
+              aria-label={m.keymap_search_placeholder()}
+              class="w-48 rounded-full border-transparent bg-muted px-4"
             />
           </div>
 
@@ -618,15 +595,16 @@
             class="grid max-h-52 grid-cols-4 gap-1.5 overflow-y-auto sm:grid-cols-6 md:grid-cols-8"
           >
             {#each filteredKeycodes as item (item.code)}
-              <button
-                type="button"
-                class="rounded border border-border bg-background px-2 py-1.5 font-mono hover:border-primary hover:bg-accent disabled:opacity-50"
+              <Button
+                variant="secondary"
+                size="sm"
+                class="rounded-md font-mono"
                 disabled={busy}
                 onclick={() => handlePickCode(item.code)}
                 title={`Code ${item.code}`}
               >
                 {item.label}
-              </button>
+              </Button>
             {/each}
           </div>
         </div>

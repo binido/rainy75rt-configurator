@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Button } from "$lib/components/ui/button";
+
   import { m } from "../../paraglide/messages.js";
   import { formatUmAsMm } from "$lib/format.js";
   import {
@@ -183,52 +185,48 @@
 </script>
 
 <div class="space-y-4">
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">{m.section_performance()}</h2>
+      <h2 class="text-lg font-medium">{m.section_performance()}</h2>
       <div class="flex flex-wrap gap-1.5 text-xs">
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (selectedIndices = keys.map((k) => k.index))}
         >
           {m.select_all()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (selectedIndices = [...FAST_SELECT_WASD])}
         >
           {m.select_wasd()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (selectedIndices = [...FAST_SELECT_NUMBERS])}
         >
           {m.select_numbers()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (selectedIndices = [...FAST_SELECT_ALPHAS])}
         >
           {m.select_alphas()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
-          onclick={invertSelection}
-        >
+        </Button>
+        <Button variant="outline" size="sm" onclick={invertSelection}>
           {m.select_invert()}
-        </button>
-        <button
-          type="button"
-          class="rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (selectedIndices = [])}
         >
           {m.select_none()}
-        </button>
+        </Button>
       </div>
     </div>
 
@@ -255,59 +253,48 @@
           <strong class="text-foreground">{selectedIndices.length}</strong>
         </span>
         <div class="flex gap-1.5">
-          <button
-            type="button"
-            class={`rounded-md border px-2.5 py-1 font-medium ${
-              modeKind === "normal"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent"
-            }`}
+          <Button
+            size="sm"
+            variant="chip"
+            aria-pressed={modeKind === "normal"}
             onclick={() => (modeKind = "normal")}
           >
             {m.perf_mode_normal()}
-          </button>
-          <button
-            type="button"
-            class={`rounded-md border px-2.5 py-1 font-medium ${
-              modeKind === "rapidTrigger"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent"
-            }`}
+          </Button>
+          <Button
+            size="sm"
+            variant="chip"
+            aria-pressed={modeKind === "rapidTrigger"}
             onclick={() => (modeKind = "rapidTrigger")}
           >
             {m.perf_mode_rt()}
-          </button>
-          <button
-            type="button"
-            class={`rounded-md border px-2.5 py-1 font-medium ${
-              modeKind === "rapidTriggerPro"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent"
-            }`}
+          </Button>
+          <Button
+            size="sm"
+            variant="chip"
+            aria-pressed={modeKind === "rapidTriggerPro"}
             onclick={() => (modeKind = "rapidTriggerPro")}
           >
             {m.perf_mode_rt_pro()}
-          </button>
+          </Button>
         </div>
       </div>
 
       <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy || selectedIndices.length === 0}
           onclick={handleApplyModeOnly}
         >
           {m.perf_apply_mode_only()}
-        </button>
-        <button
-          type="button"
-          class="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        </Button>
+        <Button
           disabled={busy || selectedIndices.length === 0}
           onclick={handleApplyAll}
         >
           {m.perf_apply_all()}
-        </button>
+        </Button>
       </div>
     </div>
 
@@ -369,7 +356,6 @@
             checked={allowEqualNormal}
             disabled={modeKind !== "normal" || normalPressUm < 150}
             onchange={(e) => handleAllowEqualToggle(e.currentTarget.checked)}
-            class="size-4"
           />
         </label>
       </div>
@@ -385,16 +371,15 @@
               type="checkbox"
               checked={allowSub01Mm}
               onchange={(e) => handleAllowSub01Toggle(e.currentTarget.checked)}
-              class="size-3.5"
             />
             <span class="text-muted-foreground">{m.perf_allow_sub_01()}</span>
           </label>
           <label class="flex items-center gap-1.5">
-            <input type="checkbox" bind:checked={fineStep} class="size-3.5" />
+            <input type="checkbox" bind:checked={fineStep} />
             <span class="text-muted-foreground">{m.perf_fine_step()}</span>
           </label>
           <label class="flex items-center gap-1.5">
-            <input type="checkbox" bind:checked={linkedRt} class="size-3.5" />
+            <input type="checkbox" bind:checked={linkedRt} />
             <span class="text-muted-foreground">{m.perf_linked_rt()}</span>
           </label>
         </div>
@@ -500,8 +485,8 @@
     </div>
   </section>
 
-  <section class="rounded-lg border border-border bg-card p-4">
-    <h2 class="text-sm font-semibold">{m.perf_presets_title()}</h2>
+  <section class="surface">
+    <h2 class="text-lg font-medium">{m.perf_presets_title()}</h2>
     <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
       {#each presets as preset (preset.id)}
         <div
@@ -522,22 +507,21 @@
                       ...presetSocdAd,
                       [preset.id]: e.currentTarget.checked,
                     })}
-                  class="size-3.5"
                 />
                 <span>{m.perf_preset_socd_ad()}</span>
               </label>
             {:else}
               <span></span>
             {/if}
-            <button
-              type="button"
-              class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent disabled:opacity-50"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy}
               onclick={() =>
                 onApplyPreset(preset.id, Boolean(presetSocdAd[preset.id]))}
             >
               {m.perf_preset_apply()}
-            </button>
+            </Button>
           </div>
         </div>
       {/each}

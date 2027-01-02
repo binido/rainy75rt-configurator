@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Button, buttonVariants } from "$lib/components/ui/button";
+
   import {
     AlertTriangle,
     Check,
@@ -143,18 +145,18 @@
 
 <div class="space-y-4">
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section class="rounded-lg border border-border bg-card p-4">
+    <section class="surface">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">{m.section_device_info()}</h2>
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+        <h2 class="text-lg font-medium">{m.section_device_info()}</h2>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy}
           onclick={onRefreshInfo}
         >
           <RefreshCw class="size-3.5" />
           {m.action_refresh_info()}
-        </button>
+        </Button>
       </div>
 
       <dl class="mt-3 divide-y divide-border/60 text-xs">
@@ -204,9 +206,9 @@
               {summary.hardwareSerial ?? "-"}
             </span>
             {#if summary.hardwareSerial}
-              <button
-                type="button"
-                class="inline-flex size-6 items-center justify-center rounded border border-border bg-background hover:bg-accent"
+              <Button
+                variant="ghost"
+                size="icon"
                 title={copiedSerial ? m.action_copied() : m.action_copy()}
                 onclick={copyHardwareSerial}
               >
@@ -217,24 +219,24 @@
                 {:else}
                   <Copy class="size-3" />
                 {/if}
-              </button>
+              </Button>
             {/if}
           </dd>
         </div>
       </dl>
     </section>
 
-    <section class="rounded-lg border border-border bg-card p-4">
+    <section class="surface">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">{m.section_firmware_guide()}</h2>
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+        <h2 class="text-lg font-medium">{m.section_firmware_guide()}</h2>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy}
           onclick={onCheckFirmwareStatus}
         >
           {m.action_check_fw_status()}
-        </button>
+        </Button>
       </div>
 
       <dl class="mt-3 divide-y divide-border/60 text-xs">
@@ -294,7 +296,12 @@
 
       <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <label
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 font-medium hover:bg-accent"
+          class={buttonVariants({
+            variant: "outline",
+            size: "sm",
+            class:
+              "cursor-pointer focus-within:ring-2 focus-within:ring-ring has-disabled:opacity-50",
+          })}
         >
           <Upload class="size-3.5" />
           <span>{m.fw_choose_uf2()}</span>
@@ -303,14 +310,14 @@
             accept=".uf2"
             disabled={busy || flashingFirmware}
             onchange={handleUf2Input}
-            class="hidden"
+            class="sr-only"
           />
         </label>
         {#if uf2FileName}
           <span class="font-mono text-muted-foreground">{uf2FileName}</span>
-          <button
-            type="button"
-            class="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy || flashingFirmware}
             onclick={() => {
               riskAcknowledged = false;
@@ -319,7 +326,7 @@
             }}
           >
             {m.fw_clear_uf2()}
-          </button>
+          </Button>
         {/if}
       </div>
 
@@ -410,9 +417,9 @@
                 <span>{m.fw_confirm_risk()}</span>
               </label>
 
-              <button
-                type="button"
-                class="text-destructive-foreground inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 font-medium hover:opacity-90 disabled:opacity-50"
+              <Button
+                variant="destructive"
+                size="sm"
                 disabled={busy ||
                   flashingFirmware ||
                   testerRunning ||
@@ -423,7 +430,7 @@
               >
                 <HardDriveDownload class="size-3.5" />
                 {m.fw_action_flash()}
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -456,39 +463,44 @@
   </div>
 
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section class="rounded-lg border border-border bg-card p-4">
+    <section class="surface">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">{m.section_device_summary()}</h2>
+        <h2 class="text-lg font-medium">{m.section_device_summary()}</h2>
         <div class="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={onReloadConfig}
           >
             <RefreshCw class="size-3.5" />
             {m.action_read_config()}
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={onExportBackup}
           >
             <Download class="size-3.5" />
             {m.action_export_backup()}
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:opacity-50"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onclick={onSaveFullBackup}
           >
             <HardDriveDownload class="size-3.5" />
             {m.fw_action_full_backup()}
-          </button>
+          </Button>
           <label
-            class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+            class={buttonVariants({
+              variant: "outline",
+              size: "sm",
+              class:
+                "cursor-pointer focus-within:ring-2 focus-within:ring-ring has-disabled:opacity-50",
+            })}
           >
             <Upload class="size-3.5" />
             {m.action_restore_backup()}
@@ -497,7 +509,7 @@
               accept=".json,application/json"
               disabled={busy}
               onchange={onRestoreFile}
-              class="hidden"
+              class="sr-only"
             />
           </label>
         </div>
@@ -566,8 +578,8 @@
       </dl>
     </section>
 
-    <section class="rounded-lg border border-border bg-card p-4">
-      <h2 class="text-sm font-semibold">{m.section_gated_controls()}</h2>
+    <section class="surface">
+      <h2 class="text-lg font-medium">{m.section_gated_controls()}</h2>
 
       <div
         class="mt-3 rounded-md border border-border bg-background p-3 text-xs"
@@ -577,9 +589,9 @@
             <div class="font-medium text-foreground">{m.action_reboot()}</div>
             <p class="text-muted-foreground">{m.reboot_hint()}</p>
           </div>
-          <button
-            type="button"
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-accent disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy || testerRunning || calibrationRunning}
             title={testerRunning || calibrationRunning
               ? m.reboot_blocked_tester()
@@ -588,7 +600,7 @@
           >
             <Power class="size-3.5" />
             {m.action_reboot()}
-          </button>
+          </Button>
         </div>
 
         {#if pendingRebootConfirm}
@@ -601,9 +613,8 @@
               <p class="font-medium">{m.reboot_unsaved_extra()}</p>
             {/if}
             <div class="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              <Button
+                size="sm"
                 disabled={busy || testerRunning || calibrationRunning}
                 onclick={() => {
                   pendingRebootConfirm = false;
@@ -611,23 +622,23 @@
                 }}
               >
                 {m.action_confirm_reboot()}
-              </button>
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-accent disabled:opacity-50"
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={busy}
                 onclick={onExportBackup}
               >
                 <Download class="size-3" />
                 {m.action_export_backup()}
-              </button>
-              <button
-                type="button"
-                class="rounded-md border border-border bg-background px-2.5 py-1 text-foreground hover:bg-accent"
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 onclick={() => (pendingRebootConfirm = false)}
               >
                 {m.action_cancel()}
-              </button>
+              </Button>
             </div>
           </div>
         {/if}
@@ -653,16 +664,16 @@
     </section>
   </div>
 
-  <section class="rounded-lg border border-border bg-card p-4">
+  <section class="surface">
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">{m.section_keymap()}</h2>
-      <button
-        type="button"
-        class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+      <h2 class="text-lg font-medium">{m.section_keymap()}</h2>
+      <Button
+        variant="outline"
+        size="sm"
         onclick={() => (showAllKeys = !showAllKeys)}
       >
         {showAllKeys ? m.action_hide_all_keys() : m.action_show_all_keys()}
-      </button>
+      </Button>
     </div>
 
     {#if showAllKeys}

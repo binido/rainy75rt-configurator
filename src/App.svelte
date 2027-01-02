@@ -1,4 +1,8 @@
 <script lang="ts">
+  import Select from "$lib/components/ui/select.svelte";
+  import { Button } from "$lib/components/ui/button";
+
+  import { RAINY75RT_ROWS } from "$lib/layout.js";
   import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
@@ -935,73 +939,65 @@
   <title>{m.app_title()}</title>
 </svelte:head>
 
-<div class="flex min-h-screen flex-col bg-background text-foreground">
+<div class="flex h-screen flex-col bg-background text-foreground">
   <header
-    class="sticky top-0 z-20 flex h-13 items-center justify-between gap-3 border-b border-border bg-card px-4"
+    class="sticky top-0 z-20 flex min-h-16 shrink-0 items-center justify-between gap-2 bg-background px-4 lg:px-6"
   >
-    <div class="flex min-w-0 items-center gap-3">
-      <div class="flex items-center gap-2">
-        <Keyboard class="size-4 shrink-0 text-foreground" />
-        <span class="truncate text-sm font-semibold tracking-tight">
-          Rainy 75 RT
-        </span>
+    <div class="flex min-w-0 items-center gap-5 lg:gap-7">
+      <div class="flex shrink-0 items-center gap-3">
+        <Keyboard class="size-8 text-primary" aria-hidden="true" />
+        <div>
+          <div class="text-lg leading-6 font-medium tracking-tight">
+            Rainy 75 RT
+          </div>
+          <div
+            role="status"
+            class="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"
+          >
+            <span
+              class={`size-1.5 rounded-full ${busy ? "bg-primary" : status.connected ? "bg-emerald-500" : "bg-muted-foreground/60"}`}
+            ></span>
+            {busy
+              ? m.status_busy()
+              : status.connected
+                ? m.status_connected()
+                : m.status_disconnected()}
+          </div>
+        </div>
       </div>
 
-      <span
-        class={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-          status.connected
-            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-            : "border-border bg-muted text-muted-foreground"
-        }`}
-      >
-        <span
-          class={`size-1.5 rounded-full ${
-            status.connected ? "bg-emerald-500" : "bg-muted-foreground/50"
-          }`}
-        ></span>
-        {busy
-          ? m.status_busy()
-          : status.connected
-            ? m.status_connected()
-            : m.status_disconnected()}
-      </span>
-
       {#if snapshot && enabledProfiles.length > 0}
-        <select
-          aria-label={m.label_active_profile()}
+        <Select
+          label={m.label_active_profile()}
           disabled={busy || calibrationRunning}
           value={snapshot.profiles.activeIndex}
-          onchange={(event) =>
-            handleHeaderProfileSelect(Number(event.currentTarget.value))}
-          class="h-7 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground"
-        >
-          {#each enabledProfiles as slot (slot.index)}
-            <option value={slot.index}>
-              #{slot.index + 1}
-              {slot.name}
-            </option>
-          {/each}
-        </select>
-      {/if}
-
-      {#if hasUnsavedChanges}
-        <span
-          class="hidden rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 sm:inline-block dark:text-amber-300"
-        >
-          {m.status_unsaved()}
-        </span>
+          onchange={handleHeaderProfileSelect}
+          class="w-fit max-w-40 rounded-full border-border bg-muted pl-4 font-medium hover:bg-accent"
+          options={enabledProfiles.map((slot) => ({
+            value: slot.index,
+            label: `#${slot.index + 1} ${slot.name}`,
+          }))}
+        />
       {/if}
     </div>
 
     <div class="flex shrink-0 items-center gap-1.5">
+      <div role="status">
+        {#if hasUnsavedChanges}
+          <span
+            class="mr-2 flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300"
+            title={m.status_unsaved()}
+          >
+            <span class="size-2 rounded-full bg-amber-500"></span>
+            {m.status_unsaved_short()}
+          </span>
+        {/if}
+      </div>
       {#if inDesktop && status.connected}
-        <button
-          type="button"
-          class={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-opacity disabled:opacity-50 ${
-            hasUnsavedChanges
-              ? "bg-primary text-primary-foreground hover:opacity-90"
-              : "border border-border bg-background text-foreground hover:bg-accent"
-          }`}
+        <Button
+          aria-label={m.action_save_flash()}
+          class="max-lg:size-10 max-lg:px-0"
+          variant={hasUnsavedChanges ? "default" : "outline"}
           disabled={busy || testerRunning || calibrationRunning}
           title={testerRunning
             ? m.save_blocked_tester()
@@ -1010,65 +1006,62 @@
               : m.action_save_flash()}
           onclick={handleSaveToFlash}
         >
-          <Save class="size-3.5" />
-          <span class="hidden sm:inline">{m.action_save_flash()}</span>
-        </button>
+          <Save class="size-4" />
+          <span class="hidden lg:inline">{m.action_save_flash()}</span>
+        </Button>
 
-        <button
-          type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+        <Button
+          variant="ghost"
+          class="max-xl:size-10 max-xl:px-0"
           disabled={busy}
+          aria-label={m.action_disconnect()}
           title={m.action_disconnect()}
           onclick={requestDisconnect}
         >
-          <Unplug class="size-3.5" />
-          <span class="hidden md:inline">{m.action_disconnect()}</span>
-        </button>
+          <Unplug class="size-4" />
+          <span class="hidden xl:inline">{m.action_disconnect()}</span>
+        </Button>
       {/if}
 
-      <button
-        type="button"
-        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon"
         title={themeTitle}
         aria-label={themeTitle}
         onclick={cycleTheme}
       >
         {#if themePref === "light"}
-          <Sun class="size-3.5" />
+          <Sun class="size-4" />
         {:else if themePref === "dark"}
-          <Moon class="size-3.5" />
+          <Moon class="size-4" />
         {:else}
-          <Monitor class="size-3.5" />
+          <Monitor class="size-4" />
         {/if}
-      </button>
+      </Button>
 
-      <button
-        type="button"
-        class="inline-flex h-8 items-center rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-        onclick={toggleLocale}
-      >
+      <Button variant="ghost" size="icon" onclick={toggleLocale}>
         {locale.toUpperCase()}
-      </button>
+      </Button>
 
-      <button
-        type="button"
-        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon"
         title={m.action_changelog()}
         aria-label={m.action_changelog()}
         onclick={() => (openDrawer = "changelog")}
       >
-        <History class="size-3.5" />
-      </button>
+        <History class="size-4" />
+      </Button>
 
-      <button
-        type="button"
-        class="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon"
         title={m.action_help()}
         aria-label={m.action_help()}
         onclick={() => (openDrawer = "help")}
       >
-        <HelpCircle class="size-3.5" />
-      </button>
+        <HelpCircle class="size-4" />
+      </Button>
     </div>
   </header>
 
@@ -1081,29 +1074,28 @@
         {m.disconnect_unsaved_warning()}
       </span>
       <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground"
+        <Button
+          size="sm"
           disabled={busy}
           onclick={() => performDisconnect(true)}
         >
           {m.action_save_and_disconnect()}
-        </button>
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy}
           onclick={() => performDisconnect(false)}
         >
           {m.action_discard_and_disconnect()}
-        </button>
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-2.5 py-1"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (pendingDisconnectConfirm = false)}
         >
           {m.action_cancel()}
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -1117,33 +1109,32 @@
         {m.profile_unsaved_warning()}
       </span>
       <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground"
+        <Button
+          size="sm"
           disabled={busy}
           onclick={() =>
             pendingHeaderSwitchTarget !== null &&
             handleSwitchProfile(pendingHeaderSwitchTarget, true)}
         >
           {m.profile_save_and_switch()}
-        </button>
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-accent"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busy}
           onclick={() =>
             pendingHeaderSwitchTarget !== null &&
             handleSwitchProfile(pendingHeaderSwitchTarget, false)}
         >
           {m.profile_discard_and_switch()}
-        </button>
-        <button
-          type="button"
-          class="rounded-md border border-border bg-background px-2.5 py-1"
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onclick={() => (pendingHeaderSwitchTarget = null)}
         >
           {m.action_cancel()}
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -1155,17 +1146,17 @@
           class="flex items-center justify-between gap-2 text-xs text-emerald-700 dark:text-emerald-300"
         >
           <span class="flex items-center gap-2">
-            <CheckCircle2 class="size-3.5 shrink-0" />
+            <CheckCircle2 class="size-4 shrink-0" />
             <span>{notice}</span>
           </span>
-          <button
-            type="button"
-            class="rounded p-0.5 hover:bg-accent"
+          <Button
+            variant="ghost"
+            size="icon"
             aria-label={m.action_close()}
             onclick={() => (notice = null)}
           >
-            <X class="size-3.5" />
-          </button>
+            <X class="size-4" />
+          </Button>
         </div>
       {/if}
       {#if error}
@@ -1174,7 +1165,7 @@
           class="flex items-start justify-between gap-2 text-xs text-destructive"
         >
           <span class="flex items-start gap-2">
-            <AlertCircle class="mt-0.5 size-3.5 shrink-0" />
+            <AlertCircle class="mt-0.5 size-4 shrink-0" />
             <span>
               <strong class="font-medium">
                 {m.error_prefix()} ({error.code}):
@@ -1185,54 +1176,45 @@
               {/if}
             </span>
           </span>
-          <button
-            type="button"
-            class="rounded p-0.5 hover:bg-accent"
+          <Button
+            variant="ghost"
+            size="icon"
             aria-label={m.action_close()}
             onclick={() => (error = null)}
           >
-            <X class="size-3.5" />
-          </button>
+            <X class="size-4" />
+          </Button>
         </div>
       {/if}
     </div>
   {/if}
 
   {#if status.connected && snapshot && activeSummary}
-    <div class="flex flex-1 flex-col lg:flex-row">
+    <div class="flex min-h-0 flex-1">
       <aside
-        class="border-b border-border bg-sidebar lg:flex lg:w-52 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-b-0"
+        class="flex w-28 shrink-0 flex-col justify-between overflow-y-auto px-1 py-2 lg:w-32"
       >
-        <nav
-          class="flex gap-1 overflow-x-auto p-2 lg:flex-col"
-          aria-label="Workspace"
-        >
+        <nav class="space-y-2" aria-label={m.app_title()}>
           {#each navItems as item (item.id)}
             <button
               type="button"
-              class={`flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                activeTab === item.id
-                  ? "bg-primary text-primary-foreground"
-                  : "text-sidebar-foreground hover:bg-sidebar-accent"
-              }`}
+              class="rail-item"
+              aria-current={activeTab === item.id ? "page" : undefined}
               onclick={() => selectTab(item.id)}
             >
-              <span class="flex items-center gap-2">
-                <item.icon class="size-3.5 shrink-0" />
-                <span>{item.label}</span>
-              </span>
+              <span><item.icon class="size-5" /></span>
+              <span>{item.label}</span>
               {#if item.dot}
                 <span
-                  class="size-2 shrink-0 rounded-full bg-amber-500"
+                  class="absolute top-1 right-5 size-2 rounded-full bg-amber-500"
                   title={m.firmware_update_available()}
                 ></span>
               {/if}
             </button>
           {/each}
         </nav>
-
         <div
-          class="hidden border-t border-sidebar-border px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground lg:block"
+          class="pt-4 text-center font-mono text-[11px] text-muted-foreground"
         >
           <div>{activeSummary.firmware.display}</div>
           <div>
@@ -1243,151 +1225,172 @@
         </div>
       </aside>
 
-      <main class="min-w-0 flex-1 overflow-y-auto p-4 lg:p-6">
-        <div class="mx-auto max-w-5xl">
-          {#if activeTab === "keymap"}
-            <KeymapPanel
-              keymap={snapshot.keymap}
-              {keycodes}
-              {busy}
-              onRemap={handleRemapKey}
-              onClear={handleClearKey}
-            />
-          {:else if activeTab === "performance"}
-            <PerformancePanel
-              keys={snapshot.keymap.keys}
-              performance={snapshot.performance}
-              {presets}
-              {busy}
-              onApplyPerformance={handleUpdatePerformance}
-              onApplyPreset={handleApplyPreset}
-            />
-          {:else if activeTab === "advanced"}
-            <AdvancedKeysPanel
-              keymap={snapshot.keymap}
-              {keycodes}
-              {loadedSlot}
-              {busy}
-              onSetSocd={handleSetSocd}
-              onClearSocd={handleClearSocd}
-              onQuickSocd={handleQuickSocd}
-              onClearAllSocd={handleClearAllSocd}
-              onLoadSlot={handleLoadAdvancedSlot}
-              onSetCombo={handleSetCombo}
-              onSetDks={handleSetDks}
-              onClearAdvanced={handleClearAdvanced}
-            />
-          {:else if activeTab === "lighting"}
-            <LightingPanel
-              keys={snapshot.keymap.keys}
-              lighting={snapshot.lighting}
-              {effects}
-              {busy}
-              onUpdateGlobal={handleUpdateLightingGlobal}
-              onUpdatePerKey={handleUpdatePerKeyLighting}
-            />
-          {:else if activeTab === "profiles"}
-            <ProfilesPanel
-              profiles={snapshot.profiles}
-              firmware={snapshot.firmware}
-              {hasUnsavedChanges}
-              {preImportBackup}
-              {busy}
-              onSwitchProfile={handleSwitchProfile}
-              onRenameProfile={handleRenameProfile}
-              onToggleProfileEnabled={handleToggleProfileEnabled}
-              onExportSections={handleExportSections}
-              onImportConfig={handleImportConfig}
-              onUndoImport={handleUndoImport}
-            />
-          {:else if activeTab === "diagnostics"}
-            <DiagnosticsPanel
-              keys={snapshot.keymap.keys}
-              switches={snapshot.switches}
-              {switchPresets}
-              calibration={snapshot.calibration}
-              {testerRunning}
-              {telemetry}
-              {telemetryFrames}
-              {calibrationRunning}
-              {calibrationProgress}
-              {lastCalibrationResult}
-              {busy}
-              onStartTester={handleStartTester}
-              onStopTester={handleStopTester}
-              onSetSwitchBodies={handleSetSwitchBodies}
-              onSetAutoCalibration={handleSetAutoCalibration}
-              onStartCalibration={handleStartCalibration}
-              onCancelCalibration={() => handleCancelCalibration(false)}
-              onFinishCalibration={handleFinishCalibration}
-              onUndoCalibration={handleUndoCalibration}
-            />
-          {:else}
-            <SystemPanel
-              summary={activeSummary}
-              {snapshot}
-              {firmwareStatus}
-              {flashSupport}
-              {uf2FileName}
-              {uf2Report}
-              {flashingFirmware}
-              {lastFlashResult}
-              {hasUnsavedChanges}
-              {testerRunning}
-              {calibrationRunning}
-              {busy}
-              onRefreshInfo={handleRefreshInfo}
-              onReloadConfig={handleReadConfig}
-              onCheckFirmwareStatus={handleCheckFirmwareStatus}
-              onExportBackup={handleExportBackup}
-              onSaveFullBackup={handleSaveFullBackup}
-              onRebootKeyboard={handleRebootKeyboard}
-              onValidateUf2={handleValidateUf2}
-              onClearUf2={handleClearUf2}
-              onFlashFirmware={handleFlashFirmware}
-              onRestoreFile={handleRestoreFile}
-            />
-          {/if}
-        </div>
-      </main>
+      {#key activeTab}
+        <main class="min-w-0 flex-1 overflow-y-auto px-2 pb-6 lg:pr-6">
+          <div class="mx-auto max-w-6xl">
+            {#if activeTab === "keymap"}
+              <KeymapPanel
+                keymap={snapshot.keymap}
+                {keycodes}
+                {busy}
+                onRemap={handleRemapKey}
+                onClear={handleClearKey}
+              />
+            {:else if activeTab === "performance"}
+              <PerformancePanel
+                keys={snapshot.keymap.keys}
+                performance={snapshot.performance}
+                {presets}
+                {busy}
+                onApplyPerformance={handleUpdatePerformance}
+                onApplyPreset={handleApplyPreset}
+              />
+            {:else if activeTab === "advanced"}
+              <AdvancedKeysPanel
+                keymap={snapshot.keymap}
+                {keycodes}
+                {loadedSlot}
+                {busy}
+                onSetSocd={handleSetSocd}
+                onClearSocd={handleClearSocd}
+                onQuickSocd={handleQuickSocd}
+                onClearAllSocd={handleClearAllSocd}
+                onLoadSlot={handleLoadAdvancedSlot}
+                onSetCombo={handleSetCombo}
+                onSetDks={handleSetDks}
+                onClearAdvanced={handleClearAdvanced}
+              />
+            {:else if activeTab === "lighting"}
+              <LightingPanel
+                keys={snapshot.keymap.keys}
+                lighting={snapshot.lighting}
+                {effects}
+                {busy}
+                onUpdateGlobal={handleUpdateLightingGlobal}
+                onUpdatePerKey={handleUpdatePerKeyLighting}
+              />
+            {:else if activeTab === "profiles"}
+              <ProfilesPanel
+                profiles={snapshot.profiles}
+                firmware={snapshot.firmware}
+                {hasUnsavedChanges}
+                {preImportBackup}
+                {busy}
+                onSwitchProfile={handleSwitchProfile}
+                onRenameProfile={handleRenameProfile}
+                onToggleProfileEnabled={handleToggleProfileEnabled}
+                onExportSections={handleExportSections}
+                onImportConfig={handleImportConfig}
+                onUndoImport={handleUndoImport}
+              />
+            {:else if activeTab === "diagnostics"}
+              <DiagnosticsPanel
+                keys={snapshot.keymap.keys}
+                switches={snapshot.switches}
+                {switchPresets}
+                calibration={snapshot.calibration}
+                {testerRunning}
+                {telemetry}
+                {telemetryFrames}
+                {calibrationRunning}
+                {calibrationProgress}
+                {lastCalibrationResult}
+                {busy}
+                onStartTester={handleStartTester}
+                onStopTester={handleStopTester}
+                onSetSwitchBodies={handleSetSwitchBodies}
+                onSetAutoCalibration={handleSetAutoCalibration}
+                onStartCalibration={handleStartCalibration}
+                onCancelCalibration={() => handleCancelCalibration(false)}
+                onFinishCalibration={handleFinishCalibration}
+                onUndoCalibration={handleUndoCalibration}
+              />
+            {:else}
+              <SystemPanel
+                summary={activeSummary}
+                {snapshot}
+                {firmwareStatus}
+                {flashSupport}
+                {uf2FileName}
+                {uf2Report}
+                {flashingFirmware}
+                {lastFlashResult}
+                {hasUnsavedChanges}
+                {testerRunning}
+                {calibrationRunning}
+                {busy}
+                onRefreshInfo={handleRefreshInfo}
+                onReloadConfig={handleReadConfig}
+                onCheckFirmwareStatus={handleCheckFirmwareStatus}
+                onExportBackup={handleExportBackup}
+                onSaveFullBackup={handleSaveFullBackup}
+                onRebootKeyboard={handleRebootKeyboard}
+                onValidateUf2={handleValidateUf2}
+                onClearUf2={handleClearUf2}
+                onFlashFirmware={handleFlashFirmware}
+                onRestoreFile={handleRestoreFile}
+              />
+            {/if}
+          </div>
+        </main>
+      {/key}
     </div>
   {:else}
     <main class="flex flex-1 items-center justify-center p-6">
-      <div class="w-full max-w-lg space-y-4">
+      <div class="w-full max-w-xl rounded-[32px] bg-card p-8">
+        <div
+          aria-hidden="true"
+          class="mb-7 flex justify-center rounded-lg bg-muted py-8"
+        >
+          <div
+            class="w-72 space-y-1 rounded-[14px] bg-(--deck) p-2.5 shadow-[0_3px_0_var(--key-shadow)]"
+          >
+            {#each RAINY75RT_ROWS as row, i (i)}
+              <div class="flex gap-1">
+                {#each row as key (key.index)}
+                  <span
+                    style:flex={key.widthU}
+                    class={`h-3.5 rounded-[3px] shadow-[0_1px_0_var(--key-shadow)] ${key.index === 0 || key.widthU > 2 ? "bg-primary" : key.widthU > 1 ? "bg-secondary" : "bg-card"}`}
+                  ></span>
+                {/each}
+              </div>
+            {/each}
+          </div>
+        </div>
         {#if !inDesktop}
-          <section class="rounded-lg border border-border bg-card p-5 text-sm">
+          <section class="text-sm">
             <div class="flex items-start gap-3">
               <AlertCircle
                 class="mt-0.5 size-4 shrink-0 text-muted-foreground"
               />
-              <div class="space-y-1">
-                <h1 class="font-semibold">
+              <div class="space-y-2">
+                <h1 class="text-2xl font-medium">
                   {m.runtime_browser_notice_title()}
                 </h1>
-                <p class="text-xs leading-relaxed text-muted-foreground">
+                <p class="text-sm leading-relaxed text-muted-foreground">
                   {m.runtime_browser_notice_body()}
                 </p>
               </div>
             </div>
           </section>
         {:else}
-          <section class="rounded-lg border border-border bg-card p-5">
+          <section>
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h1 class="text-base font-semibold">{m.welcome_title()}</h1>
-                <p class="mt-1 text-xs text-muted-foreground">
+                <h1 class="text-2xl font-medium">{m.welcome_title()}</h1>
+                <p class="mt-2 text-sm text-muted-foreground">
                   {m.welcome_hint()}
                 </p>
               </div>
-              <button
-                type="button"
-                class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
+              <Button
+                variant="outline"
+                class="shrink-0"
                 disabled={busy}
                 onclick={handleRefreshDevices}
               >
-                <RefreshCw class="size-3.5" />
+                <RefreshCw class="size-4" />
                 {m.action_refresh_devices()}
-              </button>
+              </Button>
             </div>
 
             {#if devices.length === 0}
@@ -1414,15 +1417,13 @@
                         {dev.path}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                    <Button
                       disabled={busy}
                       onclick={() => handleConnect(dev.path)}
                     >
-                      <Plug class="size-3.5" />
+                      <Plug class="size-4" />
                       {m.action_connect()}
-                    </button>
+                    </Button>
                   </div>
                 {/each}
               </div>
