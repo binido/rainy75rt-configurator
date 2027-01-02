@@ -37,7 +37,7 @@ jobs:
             bundles: dmg
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux Tauri and HID dependencies
         if: runner.os == 'Linux'
@@ -57,9 +57,9 @@ jobs:
             libudev-dev \
             patchelf
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -104,7 +104,7 @@ jobs:
           Compress-Archive -Path "target/${{ matrix.target }}/release/rainy75rt-cli.exe" `
             -DestinationPath "release-artifacts/rainy75rt-cli-${{ matrix.label }}.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.label }}
           path: release-artifacts/*
@@ -114,9 +114,9 @@ jobs:
     needs: build-bundles
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist-release
           merge-multiple: true
@@ -127,7 +127,7 @@ jobs:
           (cd dist-release && sha256sum * > SHA256SUMS.txt)
           cat dist-release/SHA256SUMS.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-all-with-checksums
           path: dist-release/*
