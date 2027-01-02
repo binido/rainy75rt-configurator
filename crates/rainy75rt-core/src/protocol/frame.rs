@@ -4,9 +4,9 @@ use crate::protocol::crc::crc16_modbus;
 use crate::protocol::{
     CONFIG_SWITCH_FRAME_LEN, FRAME_END, FRAME_START, KEY_COUNT, MAX_READ_PAYLOAD,
     MAX_WRITE_PAYLOAD, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_HEARTBEAT, OPCODE_READ,
-    OPCODE_READ_ALT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PROFILE_COUNT,
-    READ_REQUEST_LEN, REPORT_SIZE, SERIAL_BYTES_LEN, SERIAL_FRAME_LEN, SHORT_ACK_LEN,
-    TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
+    OPCODE_READ_ALT, OPCODE_REBOOT, OPCODE_SAVE, OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE,
+    PROFILE_COUNT, READ_REQUEST_LEN, REPORT_SIZE, SERIAL_BYTES_LEN, SERIAL_FRAME_LEN,
+    SHORT_ACK_LEN, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
 };
 
 /// Decoded inbound HID report from the Rainy 75 RT vendor interface.
@@ -19,6 +19,7 @@ pub enum InboundFrame {
     },
     WriteAck,
     SaveAck,
+    RebootAck,
     SerialNumber(String),
     FirmwareStatusAck,
     Telemetry(TelemetryFrame),
@@ -95,6 +96,11 @@ pub fn encode_firmware_status_request() -> [u8; REPORT_SIZE] {
     encode_short_command(OPCODE_FW_STATUS)
 }
 
+/// Encodes a confirmed keyboard reboot command (`0xFF`) into a 1024-byte report.
+pub fn encode_reboot_request() -> [u8; REPORT_SIZE] {
+    encode_short_command(OPCODE_REBOOT)
+}
+
 fn encode_short_command(opcode: u8) -> [u8; REPORT_SIZE] {
     let mut report = [0u8; REPORT_SIZE];
     report[0] = FRAME_START;
@@ -149,6 +155,7 @@ pub fn decode_input_report(report: &[u8]) -> Result<InboundFrame, Error> {
         OPCODE_READ | OPCODE_READ_ALT => decode_read_response(report, opcode, plen),
         OPCODE_WRITE => decode_short_ack(report, plen, InboundFrame::WriteAck),
         OPCODE_SAVE => decode_short_ack(report, plen, InboundFrame::SaveAck),
+        OPCODE_REBOOT => decode_short_ack(report, plen, InboundFrame::RebootAck),
         OPCODE_SERIAL => decode_serial_response(report, plen),
         OPCODE_FW_STATUS => decode_fw_status_response(report, plen),
         OPCODE_TELEMETRY => decode_telemetry_frame(report, plen),

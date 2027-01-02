@@ -163,6 +163,11 @@ export async function saveToFlash(): Promise<void> {
   return invoke<void>("save_to_flash");
 }
 
+export async function rebootKeyboard(): Promise<ConnectionStatus> {
+  requireDesktop();
+  return invoke<ConnectionStatus>("reboot_keyboard");
+}
+
 export async function exportConfigBackup(): Promise<ConfigBackup> {
   requireDesktop();
   return invoke<ConfigBackup>("export_config_backup");

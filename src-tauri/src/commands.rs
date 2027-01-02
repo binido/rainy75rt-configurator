@@ -297,6 +297,24 @@ pub async fn save_to_flash(state: State<'_, AppState>) -> Result<(), IpcError> {
     .await
 }
 
+/// Reboots the keyboard MCU via opcode `0xFF`, stops telemetry, and clears the stale session.
+#[tauri::command]
+pub async fn reboot_keyboard(state: State<'_, AppState>) -> Result<ConnectionStatus, IpcError> {
+    state.stop_tester();
+    let session_lock = Arc::clone(&state.session);
+    run_blocking(move || {
+        let mut guard = session_lock
+            .lock()
+            .map_err(|_| IpcError::internal("session lock poisoned"))?;
+        let active = guard.as_mut().ok_or(Error::NotConnected)?;
+        let res = active.client.reboot_keyboard();
+        *guard = None;
+        res?;
+        Ok(ConnectionStatus::disconnected())
+    })
+    .await
+}
+
 /// Exports a lossless JSON backup of all writable configuration sections.
 #[tauri::command]
 pub async fn export_config_backup(state: State<'_, AppState>) -> Result<ConfigBackup, IpcError> {

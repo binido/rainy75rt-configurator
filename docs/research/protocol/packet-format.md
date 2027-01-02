@@ -81,7 +81,7 @@ Logical frames shorter than 11 bytes; no CRC. Transport pads all to 1024 bytes
 | Config switch `0xC0`         | `BE C0 06 00 cfg ED`  | Confirmed on v0.0.43: `cfg` = 0..3; echoes `BE C0 06 00 cfg ED` after ~219 ms with no USB disconnect         |
 | Reset current profile `0xEE` | `BE EE 05 00 ED`      | app waits 1 s then reload                                                                                    |
 | Factory recovery `0xEF`      | `BE EF 05 00 ED`      | app waits 1 s then reload                                                                                    |
-| Reboot `0xFF`                | `BE FF 05 00 ED`      | —                                                                                                            |
+| Reboot `0xFF`                | `BE FF 05 00 ED`      | Confirmed on v0.0.43: no HID ack emitted; MCU resets USB at ~236 ms and re-enumerates at ~2.2–2.3 s          |
 | Enter DFU `0xFC`             | `BE FC 05 00 ED`      | wired; wireless variant `BE FC 04 ED`                                                                        |
 
 ## Device → host frames

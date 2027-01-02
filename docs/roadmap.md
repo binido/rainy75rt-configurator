@@ -251,13 +251,13 @@ _(Note: Macros are confirmed absent on Rainy 75 RT and are not part of this phas
 ### Tasks
 
 - [x] Verify `0x1D` MCU serial query (`BE 1D 15 00 <16B> ED`, 0.36 ms) and `0x74` firmware edition query (silent on Standard retail -> `0.0.47.uf2`) on hardware and wire through core, CLI (`info`, `serial`, `fw-status`), Tauri IPC, and System UI — `F-DEV-01`, `F-SYS-07`, `F-SYS-08`
-- [ ] Implement confirmed destructive system commands with strict double-confirmation dialogs and automatic pre-action backup (**intentionally gated — require separate explicit consent before hardware verification**):
-  - Reboot keyboard (`0xFF`) — `F-SYS-02`
+- [x] Verify and implement guarded keyboard reboot (`0xFF`, silent MCU reset ~236 ms, USB re-enumeration ~2.3 s, 0 diffs on saved flash) with double confirmation, Key Tester guard, pre-reboot backup shortcut, and auto USB rescan — `F-SYS-02`
+- [ ] Implement confirmed destructive reset commands with strict double-confirmation dialogs and automatic pre-action backup (**intentionally gated — require separate explicit consent before hardware verification**):
   - Reset current profile (`0xEE`) — `F-SYS-03`
   - Factory recovery (`0xEF`) — `F-SYS-04`
 - [x] Firmware status & manual update guidance (version check, `0x74` edition check, manual `.uf2` instructions without shipping proprietary binaries; active DFU flashing `0xFC` remains explicitly locked for safety) — `F-DEV-02`, `F-SYS-05`, `F-SYS-06`
-- [x] Full desktop UI redesign: sidebar desktop shell, interactive 81-key ANSI 75% canvas with click-and-drag rectangular multi-key selection, System/Light/Dark theme switcher, URL tab sync, Release Notes & Help/udev drawers, Key Tester Save-to-Flash and disconnect unsaved-change guards, full `en`/`ru` localization — `F-APP-01`..`F-APP-05`, `F-DEV-04`, `F-ADV-07`, `F-KEY-14`, `F-HE-14`
-- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every non-destructive Rainy 75 RT feature implemented and verified on Linux; only consent-gated destructive/calibration/DFU opcodes `0xFF`, `0xEE`, `0xEF`, `0xFE`, `0xFC` remain locked)
+- [x] Full desktop UI redesign: sidebar desktop shell, interactive 81-key ANSI 75% canvas with click-and-drag rectangular multi-key selection, System/Light/Dark theme switcher, URL tab sync, Release Notes & Help/udev drawers, Key Tester Save/Reboot and disconnect unsaved-change guards, full `en`/`ru` localization — `F-APP-01`..`F-APP-05`, `F-DEV-04`, `F-ADV-07`, `F-KEY-14`, `F-HE-14`
+- [x] Audit `docs/research/feature-matrix.md` across all 115 Feature IDs (every non-destructive Rainy 75 RT feature plus guarded `0xFF` reboot implemented and verified on Linux; only consent-gated destructive/calibration/DFU opcodes `0xEE`, `0xEF`, `0xFE`, `0xFC` remain locked)
 
 ### Hardware & Visual Verification
 

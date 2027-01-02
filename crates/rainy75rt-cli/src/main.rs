@@ -697,14 +697,26 @@ fn build_cli() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Enable A-D SOCD overlay when supported by the preset"),
                 )
-                .arg(backup_arg)
+                .arg(backup_arg.clone())
                 .arg(save_arg)
                 .arg(json_arg),
         )
         .subcommand(
             Command::new("save")
                 .about("Commit current RAM settings to keyboard flash (opcode 0x02)")
-                .arg(path_arg),
+                .arg(path_arg.clone()),
+        )
+        .subcommand(
+            Command::new("reboot")
+                .about("Reboot the keyboard MCU via opcode 0xFF (discards unsaved RAM edits)")
+                .arg(path_arg)
+                .arg(backup_arg)
+                .arg(
+                    Arg::new("yes")
+                        .long("yes")
+                        .action(ArgAction::SetTrue)
+                        .help("Confirm rebooting the connected keyboard"),
+                ),
         )
 }
 
@@ -956,6 +968,11 @@ fn main() -> ExitCode {
             sub.get_flag("json"),
         ),
         Some(("save", sub)) => cmd_save(sub.get_one::<String>("path").map(String::as_str)),
+        Some(("reboot", sub)) => cmd_reboot(
+            sub.get_one::<String>("path").map(String::as_str),
+            sub.get_one::<String>("backup").map(String::as_str),
+            sub.get_flag("yes"),
+        ),
         _ => unreachable!("subcommand_required is set"),
     };
 
@@ -1923,6 +1940,29 @@ fn cmd_save(hid_path: Option<&str>) -> Result<(), Error> {
     client.save_to_flash()?;
     client.disconnect();
     println!("Saved current RAM configuration to keyboard flash.");
+    Ok(())
+}
+
+fn cmd_reboot(
+    hid_path: Option<&str>,
+    backup_out: Option<&str>,
+    confirmed: bool,
+) -> Result<(), Error> {
+    if !confirmed {
+        return Err(Error::InvalidParameter(
+            "pass --yes to confirm rebooting the keyboard (unsaved RAM edits will be discarded)"
+                .to_owned(),
+        ));
+    }
+
+    let (_device, mut client) = Rainy75RtClient::connect(hid_path)?;
+    if let Some(out) = backup_out {
+        let backup = client.export_backup()?;
+        write_backup_file(out, &backup)?;
+        println!("Pre-reboot backup saved to {out}.");
+    }
+    client.reboot_keyboard()?;
+    println!("Reboot command (0xFF) sent. Wait ~2.5 s for USB re-enumeration before reconnecting.");
     Ok(())
 }
 

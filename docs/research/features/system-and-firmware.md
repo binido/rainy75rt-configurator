@@ -2,12 +2,12 @@
 
 ## Persistence and system control commands
 
-| Action                | UI                                                    | Command (padded to 1024 by transport) | Timeout                            | Result / toast                            | Confidence            |
-| --------------------- | ----------------------------------------------------- | ------------------------------------- | ---------------------------------- | ----------------------------------------- | --------------------- |
-| Save to flash         | Bottom toolbar 保存 (shown because `isNeedSave=true`) | `[BE 02 05 00 ED]`                    | 200 ms                             | Success if response non-null → “保存成功” | Documented (not sent) |
-| Reboot keyboard       | Bottom toolbar 重启 + confirm                         | `[BE FF 05 00 ED]`                    | 100 ms                             | “重启成功”                                | Documented (not sent) |
-| Reset current profile | Bottom toolbar 重置                                   | `[BE EE 05 00 ED]`                    | 100 ms; waits 1 s then page reload | “重置配置成功，即将重启”                  | Documented (not sent) |
-| Factory recovery      | Other Settings → 恢复出厂设置                         | `[BE EF 05 00 ED]`                    | 100 ms; waits 1 s then page reload | “恢复出厂完成，即将重启”                  | Documented (not sent) |
+| Action                | UI                                                    | Command (padded to 1024 by transport) | Timeout                            | Result / toast                                               | Confidence             |
+| --------------------- | ----------------------------------------------------- | ------------------------------------- | ---------------------------------- | ------------------------------------------------------------ | ---------------------- |
+| Save to flash         | Bottom toolbar 保存 (shown because `isNeedSave=true`) | `[BE 02 05 00 ED]`                    | 200 ms                             | No HID ack on v0.0.43; single TX + settle + liveness read    | Confirmed (idempotent) |
+| Reboot keyboard       | Bottom toolbar 重启 + confirm                         | `[BE FF 05 00 ED]`                    | 100 ms                             | No HID ack on v0.0.43; USB disconnects ~236 ms, boots ~2.3 s | Confirmed              |
+| Reset current profile | Bottom toolbar 重置                                   | `[BE EE 05 00 ED]`                    | 100 ms; waits 1 s then page reload | “重置配置成功，即将重启”                                     | Documented (not sent)  |
+| Factory recovery      | Other Settings → 恢复出厂设置                         | `[BE EF 05 00 ED]`                    | 100 ms; waits 1 s then page reload | “恢复出厂完成，即将重启”                                     | Documented (not sent)  |
 
 Note: the secondary analysis called `0xEE` factory reset; live code uses
 `0xEE` for resetting the current configuration, `0xEF` for full factory
@@ -133,10 +133,11 @@ Hidden for RT:
 
 ## Limitations / unknowns
 
-- Reset/factory/reboot/DFU behaviour (`0xEE`/`0xEF`/`0xFF`/`0xFC`) was not
-  executed (safety gate pending separate explicit consent). Whether `0xEF`
-  clears profile names, calibration, and all flash regions beyond settings is
-  firmware-defined and not verified.
+- Reset/factory/DFU behaviour (`0xEE`/`0xEF`/`0xFC`) was not executed (safety
+  gate pending separate explicit consent). Whether `0xEF` clears profile names,
+  calibration, and all flash regions beyond settings is firmware-defined and
+  not verified. (`0xFF` reboot is Confirmed on `v0.0.43` with 0 diffs across
+  all saved flash regions.)
 - Exact `0x74` NetBar response payload on a NetBar unit is not observed (our
   retail unit returns silence as expected for Standard edition).
 - Firmware `.uf2` files were not downloaded or inspected.

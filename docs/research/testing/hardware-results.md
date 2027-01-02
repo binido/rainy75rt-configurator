@@ -456,7 +456,17 @@ Extended the opt-in hardware suite (`cargo test -p rainy75rt-core --features har
      drawer, and Help & Setup drawer via `vite preview` + Orca browser
      screenshots; caught and fixed horizontal `<pre>` overflow on the Linux
      `udev` snippet and cleaned user-facing release note labels.
-4. **Intentionally gated per safety policy**:
-   - Destructive/reboot/DFU opcodes (`0xFF`, `0xEE`, `0xEF`, `0xFC`) and manual
-     calibration (`0xFE`) remain unexecuted and disabled pending explicit
-     separate user consent.
+4. **Confirmed `0xFF` guarded reboot verification (2027-01-02, user-consented)**:
+   - Direct wire probe (`scratch/phase7-reboot-probe.json`) sent
+     `BE FF 05 00 ED` (1025 B with Report ID `0x00`) after exporting a full
+     schema v2 baseline backup: firmware `v0.0.43` emitted no HID ack, dropped
+     USB at `236 ms` (`hidraw` `EIO` at `326.7 ms`), and completed full MCU
+     reboot + USB re-enumeration in `2.27 s` (`/dev/hidraw10` -> `/dev/hidraw4`).
+     Post-reboot full schema v2 backup had **0 diffs** vs. baseline.
+   - Verified `rainy75rt-cli reboot` rejects execution without `--yes`, and ran
+     `rainy75rt-cli reboot --yes --backup ...` end-to-end: clean MCU reboot
+     (`2.24 s`), immediate `rainy75rt-cli check` pass (`57 ms`), and **0 diffs**
+     between pre- and post-reboot backups.
+5. **Intentionally gated per safety policy**:
+   - Destructive/calibration/DFU opcodes (`0xEE`, `0xEF`, `0xFE`, `0xFC`)
+     remain unexecuted and disabled pending explicit separate user consent.

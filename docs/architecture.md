@@ -17,9 +17,9 @@ All design decisions are grounded in our clean-room research under
 2. **Confirmed commands only in production code.**
    Only commands and memory regions verified against physical hardware (`0x00`
    heartbeat, `0x02` save, `0x03` write, `0x04` read across the 25 confirmed
-   regions, `0x1D` MCU serial query, `0x74` firmware edition query, and `0xC0`
-   profile switch) are implemented in the active protocol layer. Unverified
-   reset (`0xEE`/`0xEF`), reboot (`0xFF`), calibration (`0xFE`), and DFU
+   regions, `0x1D` MCU serial query, `0x74` firmware edition query, `0xC0`
+   profile switch, and `0xFF` reboot) are implemented in the active protocol
+   layer. Unverified reset (`0xEE`/`0xEF`), calibration (`0xFE`), and DFU
    (`0xFC`) opcodes stay documented in `docs/research/protocol/` until
    explicitly authorized and hardware-verified.
 3. **Strict serialization of HID I/O.**
@@ -226,6 +226,9 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
   preset across all 8 performance regions and SOCD overrides.
 - `save [--path <hid-path>]` — commit current RAM changes to keyboard flash
   via `0x02`.
+- `reboot --yes [--backup <file>] [--path <hid-path>]` — reboot the keyboard
+  MCU via confirmed `0xFF` with explicit confirmation and optional pre-reboot
+  backup.
 
 ### 5. Tauri Backend (`src-tauri`)
 
@@ -251,8 +254,9 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
     `clear_all_socd_overrides`, `set_combo_key`, `set_dks_key`,
     `clear_advanced_key`, `apply_game_preset`, `switch_profile`,
     `set_profile_name`, `set_profile_enabled`, `set_switch_bodies`,
-    `set_auto_calibration`, `save_to_flash`, `export_config_backup`,
-    `export_config_sections`, `restore_config_backup`, `import_config`
+    `set_auto_calibration`, `save_to_flash`, `reboot_keyboard`,
+    `export_config_backup`, `export_config_sections`, `restore_config_backup`,
+    `import_config`
 
 ### 6. Frontend (`src/`)
 
@@ -301,6 +305,6 @@ Standalone diagnostic binary using `clap` and `rainy75rt-core` (no Tauri):
 
 1. Destructive or high-risk operations (`0xFE` manual calibration writes to
    `top_value`/`bot_value`, `0xEE` profile reset, `0xEF` factory recovery,
-   `0xFF` reboot, `0xFC` DFU) remain explicitly gated behind separate user
-   consent, hardware verification, and double-confirmation dialogs. Active
-   firmware flashing remains out of scope for initial releases.
+   `0xFC` DFU) remain explicitly gated behind separate user consent, hardware
+   verification, and double-confirmation dialogs. Active firmware flashing
+   remains out of scope for initial releases.

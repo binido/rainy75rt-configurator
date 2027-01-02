@@ -15,8 +15,8 @@ use crate::model::{
 };
 use crate::protocol::frame::{
     InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
-    encode_profile_switch_request, encode_read_request, encode_save_request, encode_serial_request,
-    encode_write_request,
+    encode_profile_switch_request, encode_read_request, encode_reboot_request, encode_save_request,
+    encode_serial_request, encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CAPS_ENABLE, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -384,6 +384,20 @@ impl<T: HidTransport> Rainy75RtClient<T> {
         }
 
         let _ = self.read_firmware_version()?;
+        Ok(())
+    }
+
+    /// Reboots the keyboard MCU via confirmed opcode `0xFF` and closes the stale HID handle.
+    pub fn reboot_keyboard(&mut self) -> Result<(), Error> {
+        if !self.connected {
+            return Err(Error::NotConnected);
+        }
+
+        // Firmware v0.0.43 resets the MCU ~236 ms after 0xFF without emitting an ack frame and
+        // re-enumerates USB after ~2.3 s. Send once and close immediately.
+        let request = encode_reboot_request();
+        self.write_report_tracked(&request)?;
+        self.close_immediately();
         Ok(())
     }
 

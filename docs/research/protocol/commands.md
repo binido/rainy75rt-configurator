@@ -21,7 +21,7 @@ under the read-only rule.
 | `0xEF` | Factory recovery              | `BE EF 05 00 ED`                                            | 100 ms                     | Restores factory defaults + restart; app waits 1 s then reload                                                                                                     | Documented, not sent         |
 | `0xFC` | Enter DFU / download mode     | `BE FC 05 00 ED` (wired); wireless models use `BE FC 04 ED` | 100 ms                     | Device switches to flash/USB-storage mode (RT); app reloads on reconnect                                                                                           | Documented, not sent         |
 | `0xFE` | Calibration stream start/stop | `BE FE 06 00 01 ED` start; `BE FE 06 00 00 ED` stop         | 100 ms                     | Device streams `0xFD` frames while active                                                                                                                          | Documented, not sent         |
-| `0xFF` | Reboot keyboard               | `BE FF 05 00 ED`                                            | 100 ms                     | Keyboard restarts; UI “重启成功”                                                                                                                                   | Documented, not sent         |
+| `0xFF` | Reboot keyboard               | `BE FF 05 00 ED`                                            | 100 ms                     | No HID ack frame emitted on v0.0.43; MCU disconnects USB after ~236 ms and re-enumerates after ~2.2–2.3 s with flash config preserved                              | **Confirmed**                |
 
 ### Incoming frame types
 

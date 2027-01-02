@@ -28,6 +28,7 @@ fn main() {
             commands::update_lighting_global,
             commands::update_per_key_lighting,
             commands::save_to_flash,
+            commands::reboot_keyboard,
             commands::export_config_backup,
             commands::export_config_sections,
             commands::restore_config_backup,

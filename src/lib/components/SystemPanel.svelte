@@ -4,6 +4,7 @@
     Copy,
     Download,
     Lock,
+    Power,
     RefreshCw,
     Upload,
   } from "@lucide/svelte";
@@ -31,11 +32,14 @@
     summary: DeviceSummary;
     snapshot: DeviceSnapshot;
     firmwareStatus: FirmwareStatusInfo | null;
+    hasUnsavedChanges: boolean;
+    testerRunning: boolean;
     busy: boolean;
     onRefreshInfo: () => void;
     onReloadConfig: () => void;
     onCheckFirmwareStatus: () => void;
     onExportBackup: () => void;
+    onRebootKeyboard: () => void;
     onRestoreFile: (event: {
       currentTarget: {
         files: ArrayLike<{ text: () => Promise<string> }> | null;
@@ -48,23 +52,26 @@
     summary,
     snapshot,
     firmwareStatus,
+    hasUnsavedChanges,
+    testerRunning,
     busy,
     onRefreshInfo,
     onReloadConfig,
     onCheckFirmwareStatus,
     onExportBackup,
+    onRebootKeyboard,
     onRestoreFile,
   }: Props = $props();
 
   let copiedSerial = $state(false);
   let showAllKeys = $state(false);
+  let pendingRebootConfirm = $state(false);
 
   const modeCounts = $derived(countKeyModes(snapshot.performance.modes));
   const switchSummary = $derived(countSwitches(snapshot.switches));
   const keymapSummary = $derived(summarizeKeymap(snapshot.keymap.keys));
 
   const gatedCommands = $derived([
-    m.gated_reboot(),
     m.gated_reset_profile(),
     m.gated_factory_reset(),
     m.gated_manual_calib(),
@@ -333,11 +340,76 @@
 
     <section class="rounded-lg border border-border bg-card p-4">
       <h2 class="text-sm font-semibold">{m.section_gated_controls()}</h2>
-      <p class="mt-1 text-xs text-muted-foreground">
+
+      <div
+        class="mt-3 rounded-md border border-border bg-background p-3 text-xs"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="space-y-0.5">
+            <div class="font-medium text-foreground">{m.action_reboot()}</div>
+            <p class="text-muted-foreground">{m.reboot_hint()}</p>
+          </div>
+          <button
+            type="button"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-accent disabled:opacity-50"
+            disabled={busy || testerRunning}
+            title={testerRunning
+              ? m.reboot_blocked_tester()
+              : m.action_reboot()}
+            onclick={() => (pendingRebootConfirm = true)}
+          >
+            <Power class="size-3.5" />
+            {m.action_reboot()}
+          </button>
+        </div>
+
+        {#if pendingRebootConfirm}
+          <div
+            role="alert"
+            class="mt-3 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-amber-900 dark:text-amber-200"
+          >
+            <p>{m.reboot_confirm_prompt()}</p>
+            {#if hasUnsavedChanges}
+              <p class="font-medium">{m.reboot_unsaved_extra()}</p>
+            {/if}
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                class="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                disabled={busy || testerRunning}
+                onclick={() => {
+                  pendingRebootConfirm = false;
+                  onRebootKeyboard();
+                }}
+              >
+                {m.action_confirm_reboot()}
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                disabled={busy}
+                onclick={onExportBackup}
+              >
+                <Download class="size-3" />
+                {m.action_export_backup()}
+              </button>
+              <button
+                type="button"
+                class="rounded-md border border-border bg-background px-2.5 py-1 text-foreground hover:bg-accent"
+                onclick={() => (pendingRebootConfirm = false)}
+              >
+                {m.action_cancel()}
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <p class="mt-3 text-xs text-muted-foreground">
         {m.gated_controls_note()}
       </p>
 
-      <ul class="mt-3 divide-y divide-border/60 text-xs">
+      <ul class="mt-2 divide-y divide-border/60 text-xs">
         {#each gatedCommands as label (label)}
           <li class="flex items-center justify-between gap-3 py-2">
             <span class="text-foreground">{label}</span>

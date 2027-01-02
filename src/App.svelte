@@ -62,6 +62,7 @@
     onKeyTesterStopped,
     readAdvancedKeySlot,
     readDeviceConfig,
+    rebootKeyboard,
     restoreConfigBackup,
     saveToFlash,
     setAutoCalibration,
@@ -148,6 +149,7 @@
   let hasUnsavedChanges = $state(false);
   let pendingDisconnectConfirm = $state(false);
   let pendingHeaderSwitchTarget = $state<number | null>(null);
+  let rebootRescanTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   let notice = $state<string | null>(null);
   let error = $state<IpcError | null>(null);
 
@@ -354,6 +356,37 @@
       await saveToFlash();
       hasUnsavedChanges = false;
       notice = m.status_saved();
+    });
+  }
+
+  async function handleRebootKeyboard() {
+    if (testerRunning) {
+      notice = null;
+      error = {
+        code: "tester_active",
+        message: m.reboot_blocked_tester(),
+        hint: null,
+      };
+      return;
+    }
+    if (rebootRescanTimer !== null) {
+      globalThis.clearTimeout(rebootRescanTimer);
+      rebootRescanTimer = null;
+    }
+    await runAction(async () => {
+      status = await rebootKeyboard();
+      snapshot = null;
+      firmwareStatus = null;
+      loadedSlot = null;
+      hasUnsavedChanges = false;
+      testerRunning = false;
+      notice = m.status_rebooting();
+      rebootRescanTimer = globalThis.setTimeout(() => {
+        rebootRescanTimer = null;
+        if (!status.connected && !busy) {
+          void handleRefreshDevices();
+        }
+      }, 2800);
     });
   }
 
@@ -683,6 +716,9 @@
     })();
 
     return () => {
+      if (rebootRescanTimer !== null) {
+        globalThis.clearTimeout(rebootRescanTimer);
+      }
       if (testerRunning) {
         void stopKeyTester();
       }
@@ -1079,11 +1115,14 @@
               summary={activeSummary}
               {snapshot}
               {firmwareStatus}
+              {hasUnsavedChanges}
+              {testerRunning}
               {busy}
               onRefreshInfo={handleRefreshInfo}
               onReloadConfig={handleReadConfig}
               onCheckFirmwareStatus={handleCheckFirmwareStatus}
               onExportBackup={handleExportBackup}
+              onRebootKeyboard={handleRebootKeyboard}
               onRestoreFile={handleRestoreFile}
             />
           {/if}

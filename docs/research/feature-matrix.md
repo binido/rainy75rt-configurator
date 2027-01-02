@@ -16,11 +16,12 @@ editing, global + per-key RGB editing, full 8-region Hall-effect performance
 editing with clean-room presets, SOCD/Combo/DKS editing, live ~25 Hz Key Tester
 streaming (1001-byte + 979-byte decoder), fixed 4-switch body editing,
 auto-calibration toggle, ADC calibration bounds inspector, offline calibration
-guide, and redesigned desktop UI (sidebar shell, drag-select 81-key canvas,
-System/Light/Dark theme switcher, URL tab sync, Key Tester Save guard, Release
-Notes and Help/udev drawers). Destructive/high-risk commands (`0xFF` reboot,
-`0xEE` profile reset, `0xEF` factory recovery, `0xFE` manual calibration,
-`0xFC` DFU flashing) remain intentionally gated until separately authorized.
+guide, confirmed guarded keyboard reboot (`0xFF`), and redesigned desktop UI
+(sidebar shell, drag-select 81-key canvas, System/Light/Dark theme switcher,
+URL tab sync, Key Tester Save/Reboot guards, Release Notes and Help/udev
+drawers). Destructive/high-risk commands (`0xEE` profile reset, `0xEF` factory
+recovery, `0xFE` manual calibration, `0xFC` DFU flashing) remain intentionally
+gated until separately authorized.
 
 | Feature ID | Feature                                                    | Research status | Protocol status     | Implementation status                 | Test status                    |
 | ---------- | ---------------------------------------------------------- | --------------- | ------------------- | ------------------------------------- | ------------------------------ |
@@ -123,7 +124,7 @@ Notes and Help/udev drawers). Destructive/high-risk commands (`0xFF` reboot,
 | F-IO-02    | Config import                                              | Confirmed       | Confirmed           | Implemented (selective + pre-backup)  | Tested (mock + Linux hardware) |
 | F-IO-03    | Export encryption & validation                             | Documented      | Documented          | Implemented (open JSON; PID + FW chk) | Tested (mock)                  |
 | F-SYS-01   | Save to flash                                              | Confirmed       | Confirmed           | Implemented (single TX + liveness)    | Tested (mock + idempotent HW)  |
-| F-SYS-02   | Reboot keyboard                                            | Documented      | Documented          | Gated (awaiting `0xFF` consent)       | Not tested                     |
+| F-SYS-02   | Reboot keyboard                                            | Confirmed       | Confirmed           | Implemented (guarded `0xFF` reboot)   | Tested (mock + Linux hardware) |
 | F-SYS-03   | Reset current profile                                      | Documented      | Documented          | Gated (awaiting `0xEE` consent)       | Not tested                     |
 | F-SYS-04   | Factory recovery                                           | Documented      | Documented          | Gated (awaiting `0xEF` consent)       | Not tested                     |
 | F-SYS-05   | Enter DFU / firmware update launcher                       | Documented      | Documented          | Gated (manual guide; `0xFC` locked)   | Not tested                     |

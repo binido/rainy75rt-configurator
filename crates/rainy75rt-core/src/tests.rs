@@ -16,8 +16,8 @@ use crate::model::{
 use crate::protocol::crc::crc16_modbus;
 use crate::protocol::frame::{
     InboundFrame, decode_input_report, encode_firmware_status_request, encode_heartbeat_request,
-    encode_profile_switch_request, encode_read_request, encode_save_request, encode_serial_request,
-    encode_write_request,
+    encode_profile_switch_request, encode_read_request, encode_reboot_request, encode_save_request,
+    encode_serial_request, encode_write_request,
 };
 use crate::protocol::memory::{
     ADDR_CONFIG_SWITCH_3, ADDR_LIGHT_BRIGHTNESS, ADDR_LIGHT_HUE, ADDR_LIGHT_MODE,
@@ -37,9 +37,10 @@ use crate::protocol::memory::{
 };
 use crate::protocol::{
     FRAME_END, FRAME_START, KEY_COUNT, KEYCODE_A, KEYCODE_D, KEYCODE_EMPTY, KEYCODE_S, KEYCODE_W,
-    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_READ, OPCODE_SAVE, OPCODE_SERIAL,
-    OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, SERIAL_FRAME_LEN, SOCD_INDEX_A,
-    SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, TELEMETRY_979_LEN, TELEMETRY_1001_LEN, VENDOR_ID,
+    LED_COUNT, OPCODE_CONFIG_CHANGE, OPCODE_FW_STATUS, OPCODE_READ, OPCODE_REBOOT, OPCODE_SAVE,
+    OPCODE_SERIAL, OPCODE_TELEMETRY, OPCODE_WRITE, PRODUCT_ID, REPORT_SIZE, SERIAL_FRAME_LEN,
+    SOCD_INDEX_A, SOCD_INDEX_D, SOCD_INDEX_S, SOCD_INDEX_W, TELEMETRY_979_LEN, TELEMETRY_1001_LEN,
+    VENDOR_ID,
 };
 use crate::transport::HidTransport;
 
@@ -1752,4 +1753,24 @@ fn hardware_serial_and_firmware_status_queries_match_protocol() {
     let netbar_status = client.read_firmware_status().unwrap();
     assert_eq!(netbar_status.edition, FirmwareEdition::NetBar);
     assert_eq!(netbar_status.recommended_file, "0.0.53-netbar.uf2");
+}
+
+/// Reboot command (`0xFF`) sends one 5-byte frame and immediately closes the stale HID handle.
+#[test]
+fn reboot_keyboard_sends_single_ff_frame_and_disconnects() {
+    let req = encode_reboot_request();
+    assert_eq!(&req[..5], &[0xBE, OPCODE_REBOOT, 0x05, 0x00, 0xED]);
+    assert!(req[5..].iter().all(|&b| b == 0));
+
+    let transport = MockTransport::new(vec![]);
+    let mut cfg = fast_config();
+    cfg.close_settle_delay = Duration::from_millis(200);
+    let mut client = Rainy75RtClient::new(transport, cfg);
+
+    client.reboot_keyboard().unwrap();
+    assert!(!client.is_connected());
+    assert!(client.transport().closed);
+    assert_eq!(client.transport().writes.len(), 1);
+    assert_eq!(client.transport().writes[0], req);
+    assert!(matches!(client.reboot_keyboard(), Err(Error::NotConnected)));
 }
