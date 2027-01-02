@@ -12,6 +12,7 @@
     "windows": [
       {
         "title": "Rainy 75 RT Configurator",
+        "decorations": false,
         "width": 1180,
         "height": 780,
         "minWidth": 880,

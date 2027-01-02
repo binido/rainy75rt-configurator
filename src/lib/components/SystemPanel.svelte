@@ -20,6 +20,7 @@
     formatHex16,
     formatHex8,
     formatIntRange,
+    effectLabel,
     formatSleepTimeout,
     formatUmAsMm,
     formatUmRange,
@@ -540,7 +541,7 @@
           <dt class="text-muted-foreground">{m.label_effect()}</dt>
           <dd class="font-mono">
             {snapshot.lighting.enabled
-              ? `${snapshot.lighting.effect.name} (0x${formatHex8(snapshot.lighting.effect.rawByte)})`
+              ? `${effectLabel(snapshot.lighting.effect)} (0x${formatHex8(snapshot.lighting.effect.rawByte)})`
               : m.value_off()}
           </dd>
         </div>

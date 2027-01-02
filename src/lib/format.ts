@@ -1,4 +1,5 @@
-import type { KeyEntry, KeyMode, SwitchType } from "./types.js";
+import { m } from "../paraglide/messages.js";
+import type { DynamicEffect, KeyEntry, KeyMode, SwitchType } from "./types.js";
 
 export function formatHex16(value: number): string {
   return value.toString(16).toUpperCase().padStart(4, "0");
@@ -33,6 +34,35 @@ export function formatIntRange(values: number[]): string {
     if (val > max) max = val;
   }
   return min === max ? `${min}` : `${min}..${max}`;
+}
+
+const effectNames: Partial<Record<number, () => string>> = {
+  1: m.effect_1,
+  3: m.effect_3,
+  5: m.effect_5,
+  12: m.effect_12,
+  13: m.effect_13,
+  14: m.effect_14,
+  16: m.effect_16,
+  18: m.effect_18,
+  21: m.effect_21,
+  23: m.effect_23,
+  24: m.effect_24,
+  25: m.effect_25,
+  29: m.effect_29,
+  30: m.effect_30,
+  32: m.effect_32,
+  33: m.effect_33,
+  35: m.effect_35,
+  39: m.effect_39,
+  43: m.effect_43,
+  50: m.effect_50,
+};
+
+export function effectLabel(effect: DynamicEffect): string {
+  return effect.optionId === null
+    ? effect.name
+    : (effectNames[effect.optionId]?.() ?? effect.name);
 }
 
 export function formatSleepTimeout(

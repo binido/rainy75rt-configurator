@@ -34,6 +34,7 @@
   } from "$lib/backupFile.js";
   import AdvancedKeysPanel from "$lib/components/AdvancedKeysPanel.svelte";
   import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
+  import WindowControls from "$lib/components/WindowControls.svelte";
   import InfoDrawer from "$lib/components/InfoDrawer.svelte";
   import KeymapPanel from "$lib/components/KeymapPanel.svelte";
   import LightingPanel from "$lib/components/LightingPanel.svelte";
@@ -941,9 +942,10 @@
 
 <div class="flex h-screen flex-col bg-background text-foreground">
   <header
-    class="sticky top-0 z-20 flex min-h-16 shrink-0 items-center justify-between gap-2 bg-background px-4 lg:px-6"
+    data-tauri-drag-region="deep"
+    class="sticky top-0 z-20 flex min-h-16 shrink-0 items-center gap-2 bg-background px-3 select-none lg:px-4"
   >
-    <div class="flex min-w-0 items-center gap-5 lg:gap-7">
+    <div class="flex min-w-0 flex-1 items-center gap-3 lg:gap-6">
       <div class="flex shrink-0 items-center gap-3">
         <Keyboard class="size-8 text-primary" aria-hidden="true" />
         <div>
@@ -996,7 +998,7 @@
       {#if inDesktop && status.connected}
         <Button
           aria-label={m.action_save_flash()}
-          class="max-lg:size-10 max-lg:px-0"
+          class="max-[1120px]:size-10 max-[1120px]:px-0"
           variant={hasUnsavedChanges ? "default" : "outline"}
           disabled={busy || testerRunning || calibrationRunning}
           title={testerRunning
@@ -1007,7 +1009,9 @@
           onclick={handleSaveToFlash}
         >
           <Save class="size-4" />
-          <span class="hidden lg:inline">{m.action_save_flash()}</span>
+          <span class="hidden min-[1120px]:inline">
+            {m.action_save_flash()}
+          </span>
         </Button>
 
         <Button
@@ -1063,6 +1067,12 @@
         <HelpCircle class="size-4" />
       </Button>
     </div>
+    {#if inDesktop}
+      <WindowControls
+        closeDisabled={flashingFirmware}
+        onerror={(err) => (error = normalizeIpcError(err))}
+      />
+    {/if}
   </header>
 
   {#if pendingDisconnectConfirm}

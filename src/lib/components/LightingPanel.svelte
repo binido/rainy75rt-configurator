@@ -4,7 +4,7 @@
   import { Input } from "$lib/components/ui/input";
 
   import { m } from "../../paraglide/messages.js";
-  import { formatSleepTimeout } from "$lib/format.js";
+  import { effectLabel, formatSleepTimeout } from "$lib/format.js";
   import {
     FAST_SELECT_ALPHAS,
     FAST_SELECT_NUMBERS,
@@ -297,7 +297,7 @@
             onchange={(next) => (effectOptionId = next)}
             options={effects.map((preset) => ({
               value: preset.optionId,
-              label: `#${preset.optionId} ${preset.name}`,
+              label: `#${preset.optionId} ${effectLabel(preset)}`,
             }))}
           />
         </div>
