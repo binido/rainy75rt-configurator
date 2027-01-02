@@ -326,16 +326,17 @@
   onpointerup={handlePointerEnd}
   onpointercancel={handlePointerEnd}
 >
-  <div class="flex min-w-[690px] flex-col gap-1.5">
+  <div class="keyboard min-w-[690px]">
     {#each renderedRows as row, rowIdx (rowIdx)}
-      <div class={`flex gap-1.5 ${rowIdx === 0 ? "mb-1" : ""}`}>
+      <div class="keyboard-row">
         {#each row as cell (cell.slot.index)}
           <button
             type="button"
             data-key-index={cell.slot.index}
             aria-pressed={cell.isSelected}
-            style={`flex: ${cell.slot.widthU} 1 0%;`}
-            class={`relative flex h-11 min-w-0 flex-col items-center justify-center overflow-hidden rounded-[9px] border px-0.5 text-center shadow-[0_2px_0_var(--key-shadow)] transition-colors active:translate-y-px lg:h-12 ${
+            style:--width-u={cell.slot.widthU}
+            style:--before-u={cell.slot.gapBeforeU ?? 0}
+            class={`relative flex min-w-0 flex-col items-center justify-center overflow-hidden rounded-[9px] border px-0.5 text-center shadow-[0_2px_0_var(--key-shadow)] transition-colors active:translate-y-px ${
               cell.isSelected
                 ? "border-primary bg-secondary text-secondary-foreground ring-1 ring-primary"
                 : cell.cal?.calibrated

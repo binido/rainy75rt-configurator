@@ -37,3 +37,21 @@ test("converts RGB triplets and hex strings cleanly", () => {
   expect(hexToRgb("#0aa0ff")).toEqual({ r: 10, g: 160, b: 255 });
   expect(hexToRgb("invalid")).toBeNull();
 });
+
+test("Rainy 75 RT keeps Up directly above Down and leaves the logo space empty", () => {
+  const starts: number[] = [];
+  const widths = RAINY75RT_ROWS.map((row) => {
+    let x = 0;
+    for (const key of row) {
+      x += key.gapBeforeU ?? 0;
+      starts[key.index] = x;
+      x += key.widthU;
+    }
+    return x;
+  });
+  expect(widths).toEqual([16, 16, 16, 16, 15, 16]);
+  expect(starts[71]).toBe(starts[79]);
+  expect([1, 5, 9, 13].map((index) => starts[index])).toEqual([
+    1.25, 5.5, 9.75, 14,
+  ]);
+});

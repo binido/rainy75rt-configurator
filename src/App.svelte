@@ -1353,14 +1353,15 @@
           class="mb-7 flex justify-center rounded-lg bg-muted py-8"
         >
           <div
-            class="w-72 space-y-1 rounded-[14px] bg-(--deck) p-2.5 shadow-[0_3px_0_var(--key-shadow)]"
+            class="keyboard w-72 rounded-[14px] bg-(--deck) p-2.5 shadow-[0_3px_0_var(--key-shadow)]"
           >
             {#each RAINY75RT_ROWS as row, i (i)}
-              <div class="flex gap-1">
+              <div class="keyboard-row">
                 {#each row as key (key.index)}
                   <span
-                    style:flex={key.widthU}
-                    class={`h-3.5 rounded-[3px] shadow-[0_1px_0_var(--key-shadow)] ${key.index === 0 || key.widthU > 2 ? "bg-primary" : key.widthU > 1 ? "bg-secondary" : "bg-card"}`}
+                    style:--width-u={key.widthU}
+                    style:--before-u={key.gapBeforeU ?? 0}
+                    class={`rounded-[3px] shadow-[0_1px_0_var(--key-shadow)] ${key.index === 0 || key.widthU > 2 ? "bg-primary" : key.widthU > 1 ? "bg-secondary" : "bg-card"}`}
                   ></span>
                 {/each}
               </div>

@@ -145,6 +145,25 @@
 }
 
 @layer components {
+  .keyboard {
+    container-type: inline-size;
+  }
+  .keyboard-row {
+    /* The deck spans 16 key pitches, including the empty spot beside Up. */
+    --unit: calc(100cqw / 16);
+    --gap: calc(var(--unit) * 0.08);
+    display: flex;
+    height: var(--unit);
+  }
+  .keyboard-row:first-child {
+    margin-bottom: calc(var(--unit) * 0.25);
+  }
+  .keyboard-row > * {
+    flex: none;
+    width: calc(var(--width-u) * var(--unit) - var(--gap));
+    margin: calc(var(--gap) / 2);
+    margin-left: calc(var(--before-u) * var(--unit) + var(--gap) / 2);
+  }
   .surface {
     @apply rounded-lg bg-card p-4 lg:p-5;
   }

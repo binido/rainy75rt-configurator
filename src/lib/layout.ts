@@ -3,12 +3,17 @@ import type { RgbColor } from "./types.js";
 export interface KeyLayoutSlot {
   index: number;
   widthU: number;
+  gapBeforeU?: number;
 }
 
 /** Physical 81-key ANSI 75% row layout matching Rainy 75 RT key indices 0..80. */
 export const RAINY75RT_ROWS: KeyLayoutSlot[][] = [
   // Row 0: Esc, F1-F12, Del, Home (indices 0..14)
-  Array.from({ length: 15 }, (_, i) => ({ index: i, widthU: 1 })),
+  Array.from({ length: 15 }, (_, i) => ({
+    index: i,
+    widthU: 1,
+    gapBeforeU: [1, 5, 9, 13].includes(i) ? 0.25 : 0,
+  })),
   // Row 1: `, 1-0, -, =, Backspace (2u), End (indices 15..29)
   [
     ...Array.from({ length: 13 }, (_, i) => ({ index: 15 + i, widthU: 1 })),
@@ -42,9 +47,9 @@ export const RAINY75RT_ROWS: KeyLayoutSlot[][] = [
     { index: 73, widthU: 1.25 },
     { index: 74, widthU: 1.25 },
     { index: 75, widthU: 6.25 },
-    { index: 76, widthU: 1 },
-    { index: 77, widthU: 1 },
-    { index: 78, widthU: 1 },
+    { index: 76, widthU: 1.25 },
+    { index: 77, widthU: 1.25 },
+    { index: 78, widthU: 1, gapBeforeU: 0.5 },
     { index: 79, widthU: 1 },
     { index: 80, widthU: 1 },
   ],
